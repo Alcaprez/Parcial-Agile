@@ -179,6 +179,11 @@ export default async function SolicitudDetalle({ params,
         <p className="ayuda" style={{ marginBottom: 0 }}>
           Montos programados, no cobrados. El desembolso aún no está registrado en el sistema.
         </p>
+        <div className="acciones">
+          <Link className="btn" href={`/prestamos/${s.id}`}>
+            Ver cobranza y pagos del préstamo
+          </Link>
+        </div>
       </>
     )}
   </div>

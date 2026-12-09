@@ -1,0 +1,144 @@
+/**
+ * Reglas de cobranza (funciones puras, sin acceso a BD, para poder probarlas).
+ *
+ * Fechas: siempre "YYYY-MM-DD" en hora de Lima. Dinero: se calcula en céntimos enteros.
+ */
+
+/** Mora diaria sobre el saldo atrasado de la cuota (1 % por día). */
+export const TASA_MORA_DIARIA = 0.01;
+
+export type PagoCuota = { fecha: string; monto: number };
+
+export type DeudaCuota = {
+  /** Saldo de la cuota programada que aún no se paga (capital + interés), en soles. */
+  saldo: number;
+  /** Mora generada y todavía no pagada, en soles. */
+  mora: number;
+  /** saldo + mora: lo que hay que pagar hoy para dejar la cuota en cero. */
+  deuda: number;
+  /** Total pagado hasta hoy (mora + cuota), en soles. */
+  pagado: number;
+  /** Días en los que sí se cobró mora. */
+  diasMora: number;
+  /** Días calendario de atraso (hoy − vencimiento), 0 si no está vencida. */
+  diasAtraso: number;
+  pagada: boolean;
+  /** true si hubo un pago de la deuda atrasada este mes: la mora está detenida hasta el 1.º del mes siguiente. */
+  moraDetenida: boolean;
+};
+
+const aCentimos = (n: number) => Math.round(n * 100);
+const aSoles = (c: number) => c / 100;
+
+function parse(f: string): number {
+  const [y, m, d] = f.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+function fmt(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+const DIA = 86_400_000;
+
+export function sumarDias(f: string, n: number): string {
+  return fmt(parse(f) + n * DIA);
+}
+export function diasEntre(desde: string, hasta: string): number {
+  return Math.round((parse(hasta) - parse(desde)) / DIA);
+}
+const mismoMes = (a: string, b: string) => a.slice(0, 7) === b.slice(0, 7);
+
+/**
+ * Deuda de UNA cuota a la fecha `hoy`.
+ *
+ * - Desde el día siguiente al vencimiento y por cada día de atraso se suma 1 % del saldo
+ *   pendiente de la cuota (mora simple, sin interés sobre la mora).
+ * - Todo pago se aplica primero a la mora acumulada y luego al saldo de la cuota.
+ * - Si se amortiza (paga parte) una cuota ya vencida, la mora deja de cobrarse desde el día
+ *   siguiente al pago y hasta el último día de ese mes. El día 1 del mes siguiente la mora
+ *   se vuelve a aplicar sobre el saldo que quede.
+ * - Un pago hecho en la fecha de vencimiento o antes no detiene nada (todavía no hay mora).
+ */
+export function calcularDeuda(
+  vencimiento: string,
+  total: number,
+  pagos: PagoCuota[],
+  hoy: string,
+): DeudaCuota {
+  const ordenados = pagos
+    .filter((p) => p.fecha <= hoy)
+    .map((p) => ({ fecha: p.fecha, c: aCentimos(p.monto) }))
+    .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
+
+  let saldo = aCentimos(total);
+  let mora = 0;
+  let pagado = 0;
+  let diasMora = 0;
+  let i = 0;
+
+  const aplicar = (c: number) => {
+    pagado += c;
+    const aMora = Math.min(c, mora);
+    mora -= aMora;
+    saldo -= Math.min(c - aMora, saldo);
+  };
+
+  // Pagos hechos hasta el día del vencimiento (inclusive): solo reducen el saldo.
+  while (i < ordenados.length && ordenados[i].fecha <= vencimiento) aplicar(ordenados[i++].c);
+
+  const pagosTardios = ordenados.filter((p) => p.fecha > vencimiento).map((p) => p.fecha);
+  const hayPagoTardioHoyOAntes = (dia: string) => pagosTardios.some((f) => f < dia && mismoMes(f, dia));
+
+  const atraso = Math.max(0, diasEntre(vencimiento, hoy));
+  for (let n = 1; n <= atraso; n++) {
+    const dia = sumarDias(vencimiento, n);
+    if (!hayPagoTardioHoyOAntes(dia) && saldo > 0) {
+      mora += Math.round(saldo * TASA_MORA_DIARIA);
+      diasMora++;
+    }
+    while (i < ordenados.length && ordenados[i].fecha === dia) aplicar(ordenados[i++].c);
+  }
+
+  const pagada = saldo === 0 && mora === 0;
+  const manana = sumarDias(hoy, 1);
+  const moraDetenida = !pagada && atraso > 0 && hayPagoTardioHoyOAntes(manana) && mismoMes(hoy, manana);
+
+  return {
+    saldo: aSoles(saldo),
+    mora: aSoles(mora),
+    deuda: aSoles(saldo + mora),
+    pagado: aSoles(pagado),
+    diasMora,
+    diasAtraso: atraso,
+    pagada,
+    moraDetenida,
+  };
+}
+
+/* ---------------- Colores del listado ---------------- */
+
+export type ColorCuota = "rojo" | "amarillo" | "verde" | "negro" | "ninguno";
+
+/** Lunes y domingo (YYYY-MM-DD) de la semana de `hoy`. La semana va de lunes a domingo. */
+export function semanaDe(hoy: string): { lunes: string; domingo: string } {
+  const dow = new Date(parse(hoy)).getUTCDay(); // 0 = domingo
+  const desdeLunes = (dow + 6) % 7;
+  const lunes = sumarDias(hoy, -desdeLunes);
+  return { lunes, domingo: sumarDias(lunes, 6) };
+}
+
+/**
+ * Color de una cuota:
+ *  - negro: ya está pagada (reemplaza a cualquier otro color);
+ *  - rojo: moroso (venció antes de hoy y no está pagada);
+ *  - amarillo: vence hoy;
+ *  - verde: vence en lo que resta de la semana actual (mañana hasta el domingo);
+ *  - ninguno: vence después de esta semana.
+ */
+export function colorCuota(vencimiento: string, pagada: boolean, hoy: string): ColorCuota {
+  if (pagada) return "negro";
+  if (vencimiento < hoy) return "rojo";
+  if (vencimiento === hoy) return "amarillo";
+  if (vencimiento <= semanaDe(hoy).domingo) return "verde";
+  return "ninguno";
+}
