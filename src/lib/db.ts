@@ -1,4 +1,4 @@
-import { Pool, type QueryResultRow } from "pg";
+import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import bcrypt from "bcryptjs";
 
 const g = globalThis as unknown as {
@@ -11,18 +11,26 @@ function pool(): Pool {
     if (!process.env.DATABASE_URL) {
       throw new Error("Falta la variable de entorno DATABASE_URL");
     }
+    const url = process.env.DATABASE_URL;
+    // Neon exige TLS. Si la URL no lo indica, se activa para hosts *.neon.tech.
+    const esNeon = /\.neon\.tech/i.test(url);
+    const conSslEnUrl = /sslmode=/i.test(url);
     g.__pgPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
+      connectionString: url,
       max: 5,
+      // Neon suspende el cómputo cuando está inactivo: la primera conexión puede tardar.
+      connectionTimeoutMillis: 20_000,
+      idleTimeoutMillis: 30_000,
+      ...(esNeon && !conSslEnUrl ? { ssl: { rejectUnauthorized: true } } : {}),
     });
+    // Evita que una conexión inactiva cortada por Neon tumbe el proceso.
+    g.__pgPool.on("error", (err) => console.error("pg pool:", err.message));
   }
   return g.__pgPool;
 }
 
 const SCHEMA = `
 CREATE EXTENSION IF NOT EXISTS unaccent;
--- Código de cliente = máximo existente + 1. Si se borran todos los clientes, vuelve a CLI-0001.
--- El candado serializa altas simultáneas para no repetir códigos.
 CREATE OR REPLACE FUNCTION siguiente_codigo_cliente() RETURNS text
 LANGUAGE plpgsql AS $$
 DECLARE n integer;
@@ -31,14 +39,6 @@ BEGIN
   SELECT COALESCE(MAX(substr(codigo, 5)::integer), 0) + 1 INTO n FROM clientes;
   RETURN 'CLI-' || lpad(n::text, 4, '0');
 END $$;
-
-ALTER TABLE clientes ALTER COLUMN codigo SET DEFAULT siguiente_codigo_cliente();
-ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS pass_version INTEGER NOT NULL DEFAULT 1;
-
-CREATE TABLE IF NOT EXISTS agencias (
-  id      SERIAL PRIMARY KEY,
-  nombre  TEXT NOT NULL UNIQUE
-);
 
 CREATE TABLE IF NOT EXISTS agencias (
   id      SERIAL PRIMARY KEY,
@@ -111,7 +111,6 @@ CREATE INDEX IF NOT EXISTS idx_solicitudes_estado_agencia
   ADD COLUMN IF NOT EXISTS decidido_en    TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS motivo_rechazo TEXT;
   ALTER TABLE solicitudes
-  
   ADD COLUMN IF NOT EXISTS tasa_mensual NUMERIC(7,6);
 
   CREATE TABLE IF NOT EXISTS cuotas (
@@ -126,13 +125,128 @@ CREATE INDEX IF NOT EXISTS idx_solicitudes_estado_agencia
                 CHECK (estado IN ('Programada','Próxima a vencer','Vencida pendiente de verificación')),
   UNIQUE (solicitud_id, numero)
 );
+
+CREATE TABLE IF NOT EXISTS clientes_modificaciones (
+  id                SERIAL PRIMARY KEY,
+  cliente_id        INTEGER NOT NULL REFERENCES clientes(id),
+  usuario_id        INTEGER NOT NULL REFERENCES usuarios(id),
+  telefono_anterior TEXT NOT NULL,
+  correo_anterior   TEXT NOT NULL,
+  telefono_nuevo    TEXT NOT NULL,
+  correo_nuevo      TEXT NOT NULL,
+  modificado_en     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ---------- Cobranza: pagos, comprobantes, mora y vía judicial ----------
+DO $$
+DECLARE c TEXT;
+BEGIN
+  -- Bases creadas antes de existir el pago: el CHECK de cuotas.estado no admitía 'Pagada'.
+  SELECT conname INTO c FROM pg_constraint
+   WHERE conrelid = 'cuotas'::regclass AND contype = 'c'
+     AND pg_get_constraintdef(oid) LIKE '%Programada%'
+     AND pg_get_constraintdef(oid) NOT LIKE '%Pagada%'
+   LIMIT 1;
+  IF c IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE cuotas DROP CONSTRAINT %I', c);
+    ALTER TABLE cuotas ADD CONSTRAINT cuotas_estado_check
+      CHECK (estado IN ('Programada','Próxima a vencer','Vencida pendiente de verificación','Pagada'));
+  END IF;
+END $$;
+
+ALTER TABLE cuotas ADD COLUMN IF NOT EXISTS pagada_en DATE;
+
+ALTER TABLE solicitudes
+  ADD COLUMN IF NOT EXISTS judicial_en  TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS judicial_por INTEGER REFERENCES usuarios(id);
+
+CREATE SEQUENCE IF NOT EXISTS pagos_comprobante_seq;
+CREATE TABLE IF NOT EXISTS pagos (
+  id             SERIAL PRIMARY KEY,
+  comprobante    TEXT NOT NULL UNIQUE
+                 DEFAULT ('REC-' || lpad(nextval('pagos_comprobante_seq')::text, 6, '0')),
+  cuota_id       INTEGER NOT NULL REFERENCES cuotas(id),
+  solicitud_id   INTEGER NOT NULL REFERENCES solicitudes(id),
+  agencia_id     INTEGER NOT NULL REFERENCES agencias(id),
+  monto          NUMERIC(12,2) NOT NULL CHECK (monto > 0),
+  mora_aplicada  NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (mora_aplicada >= 0),
+  cuota_aplicada NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (cuota_aplicada >= 0),
+  medio          TEXT NOT NULL CHECK (medio IN ('efectivo','yape','transferencia')),
+  referencia     TEXT,
+  fecha_pago     DATE NOT NULL,
+  pagado_en      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  registrado_por INTEGER NOT NULL REFERENCES usuarios(id),
+  clave          TEXT UNIQUE,
+  CHECK (monto = mora_aplicada + cuota_aplicada),
+  CHECK (medio = 'efectivo' OR referencia IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_pagos_cuota ON pagos (cuota_id);
+CREATE INDEX IF NOT EXISTS idx_pagos_solicitud ON pagos (solicitud_id);
+CREATE INDEX IF NOT EXISTS idx_cuotas_venc ON cuotas (vencimiento) WHERE estado <> 'Pagada';
+
+ALTER TABLE clientes ALTER COLUMN codigo SET DEFAULT siguiente_codigo_cliente();
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS pass_version INTEGER NOT NULL DEFAULT 1;
+
+DO $$
+BEGIN
+  BEGIN
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_clientes_dni ON clientes (dni) WHERE dni IS NOT NULL;
+  EXCEPTION WHEN unique_violation THEN
+    RAISE WARNING 'Hay DNI duplicados en clientes: no se pudo crear ux_clientes_dni. Depure los datos.';
+  END;
+  BEGIN
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_clientes_ruc ON clientes (ruc) WHERE ruc IS NOT NULL;
+  EXCEPTION WHEN unique_violation THEN
+    RAISE WARNING 'Hay RUC duplicados en clientes: no se pudo crear ux_clientes_ruc. Depure los datos.';
+  END;
+END $$;
+
+ALTER TABLE clientes
+  ADD COLUMN IF NOT EXISTS estado TEXT NOT NULL DEFAULT 'En Orden'
+  CHECK (estado IN ('En Orden','Moroso','Extrajudicial'));
+
+CREATE OR REPLACE FUNCTION recalcular_estado_cliente(p_cliente_id INTEGER)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  hoy        DATE := (now() AT TIME ZONE 'America/Lima')::date;
+  tiene_ext  BOOLEAN;
+  tiene_mor  BOOLEAN;
+  nuevo_est  TEXT;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+      FROM cuotas cu
+      JOIN solicitudes s ON s.id = cu.solicitud_id
+     WHERE s.cliente_id    = p_cliente_id
+       AND cu.vencimiento  < hoy
+       AND cu.estado      <> 'Pagada'
+       AND s.decidido_en  IS NOT NULL
+       AND s.decidido_en  < (now() - INTERVAL '12 months')
+  ) INTO tiene_ext;
+
+  IF tiene_ext THEN
+    nuevo_est := 'Extrajudicial';
+  ELSE
+    SELECT EXISTS (
+      SELECT 1
+        FROM cuotas cu
+        JOIN solicitudes s ON s.id = cu.solicitud_id
+       WHERE s.cliente_id   = p_cliente_id
+         AND cu.vencimiento < hoy
+         AND cu.estado     <> 'Pagada'
+    ) INTO tiene_mor;
+
+    nuevo_est := CASE WHEN tiene_mor THEN 'Moroso' ELSE 'En Orden' END;
+  END IF;
+
+  UPDATE clientes SET estado = nuevo_est WHERE id = p_cliente_id;
+END $$;
 `;
 
 const AGENCIAS = ["Trujillo", "Chiclayo", "Piura", "Tumbes"];
 
-// Cada usuario tiene su propia contraseña inicial. Cada uno puede cambiarla en "Mi cuenta".
 const ABREV: Record<string, string> = { Trujillo: "Tru", Chiclayo: "Chi", Piura: "Piu", Tumbes: "Tum" };
-const PASS_VERSION = 2; // al subirla, los usuarios semilla sin contraseña propia reciben la nueva inicial
+const PASS_VERSION = 2;
 
 function usuariosSemilla() {
   const lista: { nombre: string; usuario: string; rol: string; agencia: string | null; pass: string }[] = [
@@ -148,7 +262,7 @@ function usuariosSemilla() {
   return lista;
 }
 
-async function sembrarUsuarios(p: Pool) {
+async function sembrarUsuarios(p: PoolClient) {
   const vacia = (await p.query("SELECT 1 FROM usuarios LIMIT 1")).rows.length === 0;
   for (const u of usuariosSemilla()) {
     if (vacia) {
@@ -158,7 +272,6 @@ async function sembrarUsuarios(p: Pool) {
         [u.nombre, u.usuario, await bcrypt.hash(u.pass, 10), u.rol, u.agencia, PASS_VERSION],
       );
     } else {
-      // Migra a la contraseña individual solo a quien aún no cambió la suya (pass_version < 2).
       const ex = await p.query("SELECT 1 FROM usuarios WHERE usuario = $1 AND pass_version < $2", [u.usuario, PASS_VERSION]);
       if (ex.rows.length > 0) {
         await p.query("UPDATE usuarios SET password_hash = $2, pass_version = $3 WHERE usuario = $1", [
@@ -171,24 +284,21 @@ async function sembrarUsuarios(p: Pool) {
   }
 }
 
-async function seed(p: Pool) {
+async function seed(p: PoolClient) {
   for (const nombre of AGENCIAS) {
     await p.query(
       "INSERT INTO agencias (nombre) VALUES ($1) ON CONFLICT (nombre) DO NOTHING",
       [nombre],
     );
   }
-
   await sembrarUsuarios(p);
-
-  // Datos de demostración (solo si SEED_DEMO=true y no hay clientes aún).
   if (process.env.SEED_DEMO === "true") {
     const c = await p.query("SELECT 1 FROM clientes LIMIT 1");
     if (c.rows.length === 0) await seedDemo(p);
   }
 }
 
-async function seedDemo(p: Pool) {
+async function seedDemo(p: PoolClient) {
   const ag = async (n: string) =>
     (await p.query("SELECT id FROM agencias WHERE nombre=$1", [n])).rows[0].id as number;
   const us = async (u: string) =>
@@ -244,15 +354,18 @@ async function initSchema() {
   const p = pool();
   const client = await p.connect();
   try {
-    await client.query("SELECT pg_advisory_lock(727001)");
+    // Bloqueo a nivel de transacción: también funciona con el pooler de Neon (PgBouncer),
+    // donde los bloqueos de sesión (pg_advisory_lock) no son confiables.
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(727001)");
     await client.query(SCHEMA);
-    await seed(p);
+    await seed(client);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
   } finally {
-    try {
-      await client.query("SELECT pg_advisory_unlock(727001)");
-    } finally {
-      client.release();
-    }
+    client.release();
   }
 }
 
@@ -274,6 +387,7 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   const r = await pool().query<T>(text, params);
   return r.rows;
 }
+
 type Q = <R extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: unknown[],

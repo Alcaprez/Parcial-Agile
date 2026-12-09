@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { registrarCliente, type ClienteExistente } from "@/app/actions/clientes";
+import { consultarDocumento } from "@/app/actions/consultaDocumento";
 import {
   clienteVacio,
   validarCliente,
+  validarDni,
+  validarRuc,
   type ClienteInput,
   type Errores,
 } from "@/lib/validators";
@@ -20,6 +23,8 @@ type Campo = {
 };
 
 const SOLO_DIGITOS: (keyof ClienteInput)[] = ["dni", "ruc", "telefono", "repDni"];
+// Campos de documento que se pueden verificar con API Perú (RENIEC / SUNAT).
+const CONSULTABLES: (keyof ClienteInput)[] = ["dni", "ruc", "repDni"];
 
 export default function ClienteForm() {
   const [v, setV] = useState<ClienteInput>(clienteVacio);
@@ -28,6 +33,60 @@ export default function ClienteForm() {
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
   const [pending, start] = useTransition();
+  const [consultando, setConsultando] = useState<keyof ClienteInput | null>(null);
+  const [consulta, setConsulta] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  function consultar(campo: keyof ClienteInput) {
+    const numero = v[campo];
+    const err = campo === "ruc" ? validarRuc(numero) : validarDni(numero);
+    if (err) {
+      setErrores((prev) => ({ ...prev, [campo]: err }));
+      return;
+    }
+    setConsulta(null);
+    setConsultando(campo);
+    consultarDocumento(campo === "ruc" ? "ruc" : "dni", numero)
+      .then((r) => {
+        if (!r.ok) {
+          setConsulta({ ok: false, texto: r.mensaje });
+          return;
+        }
+        if (r.tipo === "dni") {
+          const p = r.persona;
+          setV((prev) =>
+            campo === "dni"
+              ? { ...prev, nombres: p.nombres, apellidos: p.apellidos }
+              : { ...prev, repNombres: p.nombres, repApellidos: p.apellidos },
+          );
+          setErrores((prev) =>
+            campo === "dni"
+              ? { ...prev, dni: "", nombres: "", apellidos: "" }
+              : { ...prev, repDni: "", repNombres: "", repApellidos: "" },
+          );
+          setConsulta({ ok: true, texto: `Identificado en RENIEC: ${p.apellidos}, ${p.nombres}.` });
+        } else {
+          const e = r.empresa;
+          setV((prev) => ({
+            ...prev,
+            razonSocial: e.razonSocial,
+            direccion: prev.direccion.trim() ? prev.direccion : e.direccion,
+          }));
+          setErrores((prev) => ({ ...prev, ruc: "", razonSocial: "" }));
+          const aviso =
+            e.estado && e.estado !== "ACTIVO"
+              ? ` Atención: el RUC figura como ${e.estado}${e.condicion ? ` / ${e.condicion}` : ""}.`
+              : e.condicion && e.condicion !== "HABIDO"
+              ? ` Atención: condición ${e.condicion}.`
+              : "";
+          setConsulta({
+            ok: !aviso,
+            texto: `Identificado en SUNAT: ${e.razonSocial} (${e.estado || "—"} / ${e.condicion || "—"}).${aviso}`,
+          });
+        }
+      })
+      .catch(() => setConsulta({ ok: false, texto: "No se pudo realizar la consulta. Ingrese los datos manualmente." }))
+      .finally(() => setConsultando(null));
+  }
 
   function cambiar(name: keyof ClienteInput, valor: string) {
     const limpio = SOLO_DIGITOS.includes(name) ? valor.replace(/\D/g, "") : valor;
@@ -35,6 +94,7 @@ export default function ClienteForm() {
     if (errores[name]) setErrores((prev) => ({ ...prev, [name]: "" }));
     setExistente(null);
     setMensaje(null);
+    if (CONSULTABLES.includes(name)) setConsulta(null);
   }
 
   function alEnviar(e: React.FormEvent) {
@@ -101,6 +161,17 @@ export default function ClienteForm() {
         aria-describedby={errores[c.name] ? `${c.name}-err` : undefined}
         autoComplete="off"
       />
+      {CONSULTABLES.includes(c.name) && (
+        <button
+          type="button"
+          className="btn sec"
+          style={{ alignSelf: "flex-start", padding: "6px 12px", fontSize: 13 }}
+          onClick={() => consultar(c.name)}
+          disabled={consultando !== null}
+        >
+          {consultando === c.name ? "Consultando…" : c.name === "ruc" ? "Consultar SUNAT" : "Consultar RENIEC"}
+        </button>
+      )}
       {errores[c.name] ? (
         <span className="error" id={`${c.name}-err`}>
           {errores[c.name]}
@@ -116,6 +187,12 @@ export default function ClienteForm() {
       {mensaje && (
         <div className="aviso err" role="alert">
           {mensaje}
+        </div>
+      )}
+
+      {consulta && (
+        <div className={`aviso ${consulta.ok ? "ok" : "warn"}`} role="status">
+          {consulta.texto}
         </div>
       )}
 

@@ -344,3 +344,64 @@ dl.detalle dd { margin: 3px 0 0; font-weight: 500; font-size: 16px; }
   box-shadow: 0 0 0 4px rgba(23, 99, 171, 0.14);
 }
 .campo textarea.invalido { border-color: var(--err); box-shadow: 0 0 0 4px rgba(180, 35, 35, 0.1); }
+/* ---------- Préstamos: colores de cobranza ---------- */
+table.tabla tbody tr.fila-rojo { background: #b91c1c; color: #fff; }
+table.tabla tbody tr.fila-amarillo { background: #facc15; color: #111; }
+table.tabla tbody tr.fila-verde { background: #15803d; color: #fff; }
+table.tabla tbody tr.fila-negro { background: #111827; color: #fff; }
+table.tabla tbody tr.fila-rojo:hover { background: #991b1b; }
+table.tabla tbody tr.fila-amarillo:hover { background: #eab308; }
+table.tabla tbody tr.fila-verde:hover { background: #166534; }
+table.tabla tbody tr.fila-negro:hover { background: #000; }
+table.tabla tbody tr[class^="fila-"] td,
+table.tabla tbody tr[class^="fila-"] td:first-child { color: inherit; border-bottom-color: rgba(255, 255, 255, 0.25); }
+table.tabla tbody tr.fila-amarillo td { border-bottom-color: rgba(0, 0, 0, 0.15); }
+table.tabla tbody tr[class^="fila-"] td a { color: inherit; text-decoration: underline; }
+table.tabla tbody tr[class^="fila-"] .btn { color: var(--brand); text-decoration: none; background: #fff; }
+
+.leyenda { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.leyenda .chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--line-strong); background: #fff;
+}
+.leyenda .chip i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.leyenda .rojo i { background: #b91c1c; }
+.leyenda .amarillo i { background: #facc15; }
+.leyenda .verde i { background: #15803d; }
+.leyenda .negro i { background: #111827; }
+
+.filtros { display: grid; grid-template-columns: minmax(220px, 2fr) repeat(2, minmax(160px, 1fr)) auto; gap: 12px; align-items: end; }
+@media (max-width: 760px) { .filtros { grid-template-columns: 1fr; } }
+.filtros .campo { margin: 0; }
+.filtros .acciones { margin: 0; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.tabla small { opacity: 0.85; display: block; font-weight: 400; }
+
+.medios { display: flex; gap: 10px; flex-wrap: wrap; }
+.medios label {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  border: 1px solid var(--line-strong); border-radius: 10px; padding: 9px 14px; font-weight: 600; background: #fff;
+}
+.medios input { accent-color: var(--brand); }
+.medios label:has(input:checked) { border-color: var(--brand); background: var(--brand-50); }
+
+/* ---------- Comprobante ---------- */
+.comprobante { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 28px; box-shadow: var(--shadow); }
+.comprobante header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; border-bottom: 2px solid var(--brand-900); padding-bottom: 14px; margin-bottom: 16px; }
+.comprobante h1 { font-size: 20px; margin: 0; }
+.comprobante .cod { font-size: 22px; font-weight: 800; color: var(--brand-900); letter-spacing: 0.02em; }
+.comprobante dl.detalle { margin: 0 0 14px; }
+.comprobante table { width: 100%; border-collapse: collapse; margin: 6px 0 14px; }
+.comprobante td { padding: 7px 0; border-bottom: 1px dashed var(--line-strong); }
+.comprobante td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.comprobante tr.total td { font-size: 18px; font-weight: 800; border-bottom: 2px solid var(--brand-900); }
+.comprobante .pie { display: flex; justify-content: space-between; gap: 16px; align-items: center; font-size: 12px; color: var(--muted); }
+
+@media print {
+  .topbar, .no-print, .acciones { display: none !important; }
+  body { background: #fff; }
+  main.contenido { padding: 0; max-width: none; }
+  .comprobante { border: 0; box-shadow: none; max-width: none; }
+}
+table.tabla-compacta th, table.tabla-compacta td { padding-left: 10px; padding-right: 10px; }

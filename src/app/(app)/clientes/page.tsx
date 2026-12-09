@@ -58,6 +58,7 @@ export default async function ClientesPage({
                 <th>Tipo</th>
                 <th>Teléfono</th>
                 <th>Agencia</th>
+                <th>Estado</th>
                 <th></th>
               </tr>
             </thead>
@@ -73,10 +74,15 @@ export default async function ClientesPage({
                     </span>
                   </td>
                   <td>{f.telefono}</td>
-                  <td>{f.agencia}</td>
-                  <td>
-                    <Link href={`/clientes/${f.id}`}>Ver detalle</Link>
-                  </td>
+<td>{f.agencia}</td>
+<td>
+  <span className="badge">
+    {f.estado}
+  </span>
+</td>
+<td>
+  <Link href={`/clientes/${f.id}`}>Ver detalle</Link>
+</td>
                 </tr>
               ))}
             </tbody>

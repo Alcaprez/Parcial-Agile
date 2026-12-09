@@ -8,6 +8,7 @@ export type ClienteFila = {
   documento: string;
   telefono: string;
   agencia: string;
+  estado: "Activo" | "Moroso" | "Extrajudicial";
 };
 
 const NOMBRE_SQL = `CASE WHEN c.tipo = 'persona'
@@ -19,7 +20,8 @@ const BASE = `
          ${NOMBRE_SQL} AS nombre,
          COALESCE(c.dni, c.ruc) AS documento,
          c.telefono,
-         a.nombre AS agencia
+         a.nombre AS agencia,
+         c.estado AS estado
     FROM clientes c
     JOIN agencias a ON a.id = c.agencia_id`;
 
