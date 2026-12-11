@@ -93,7 +93,7 @@ export function calcularDeuda(
   for (let n = 1; n <= atraso; n++) {
     const dia = sumarDias(vencimiento, n);
     if (!hayPagoTardioHoyOAntes(dia) && saldo > 0) {
-      mora += Math.round(saldo * TASA_MORA_DIARIA);
+      mora += Math.max(1, Math.round(saldo / 100));
       diasMora++;
     }
     while (i < ordenados.length && ordenados[i].fecha === dia) aplicar(ordenados[i++].c);
