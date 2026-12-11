@@ -43,7 +43,9 @@ export default async function PrestamoDetalleHtml({
   if (!p) notFound();
 
   const cobra = puedeCobrar(user, p.agenciaId);
-  const aPagar = cobra ? p.cuotas.find((c) => String(c.cuotaId) === sp.pagar && !c.pagada) : undefined;
+  const siguienteCuota = p.cuotas.find((c) => !c.pagada);
+  const aPagar =
+    cobra && siguienteCuota && String(siguienteCuota.cuotaId) === sp.pagar ? siguienteCuota : undefined;
   const hayMora = p.cuotas.some((c) => !c.pagada && c.vencimiento < p.hoy);
   const puedeJudicial = user.rol === "administrador" && user.agenciaId === p.agenciaId && hayMora && !p.judicialEn;
 
@@ -151,7 +153,15 @@ export default async function PrestamoDetalleHtml({
                   {c.deuda.moraDetenida && !c.pagada && <small>Mora detenida este mes</small>}
                   {c.pagada && c.pagadaEn && <small>el {fechaCorta(c.pagadaEn)}</small>}
                 </td>
-                <td>{cobra && !c.pagada && <Link href={`/prestamos/${p.id}?pagar=${c.cuotaId}#pago`}>Pagar</Link>}</td>
+                <td>
+                  {cobra && !c.pagada && (
+                    c.cuotaId === siguienteCuota?.cuotaId ? (
+                      <Link href={`/prestamos/${p.id}?pagar=${c.cuotaId}#pago`}>Pagar</Link>
+                    ) : (
+                      <small>Primero cuota {siguienteCuota?.numero}</small>
+                    )
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
