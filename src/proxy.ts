@@ -18,6 +18,12 @@ async function sesionValida(request: NextRequest): Promise<boolean> {
 // (activo, rol, agencia) se hace en cada página con usuarioActual().
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // El webhook externo no trae cookie de sesión; se valida por firma/token en su Route Handler
+  if (pathname === "/api/webhooks/pagos") {
+    return NextResponse.next();
+  }
+
   const valida = await sesionValida(request);
 
   if (pathname === "/login") {
@@ -25,6 +31,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
   if (!valida) {
+    // Opcional: si es una ruta /api/ protegida (como el polling), devolver 401 JSON en vez de redirigir a HTML
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
     return NextResponse.redirect(new URL("/login", request.url));
   }
   return NextResponse.next();

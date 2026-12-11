@@ -241,6 +241,25 @@ BEGIN
 
   UPDATE clientes SET estado = nuevo_est WHERE id = p_cliente_id;
 END $$;
+CREATE TABLE IF NOT EXISTS intenciones_pago (
+  id SERIAL PRIMARY KEY,
+  cuota_id INTEGER NOT NULL REFERENCES cuotas(id),
+  solicitud_id INTEGER NOT NULL REFERENCES solicitudes(id),
+  agencia_id INTEGER NOT NULL REFERENCES agencias(id),
+  creado_por INTEGER NOT NULL REFERENCES usuarios(id),
+  medio TEXT NOT NULL CHECK (medio IN ('yape', 'transferencia')),
+  monto NUMERIC(12,2) NOT NULL CHECK (monto > 0),
+  clave_idempotencia TEXT NOT NULL UNIQUE,
+  estado TEXT NOT NULL DEFAULT 'PENDIENTE'
+    CHECK (estado IN ('PENDIENTE', 'PAGADA', 'EXPIRADA', 'CANCELADA')),
+  pago_id INTEGER REFERENCES pagos(id),
+  referencia_recibida TEXT,
+  expira_en TIMESTAMPTZ NOT NULL,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_intenciones_pendientes
+  ON intenciones_pago (estado, medio, monto, expira_en);
 `;
 
 const AGENCIAS = ["Trujillo", "Chiclayo", "Piura", "Tumbes"];
