@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
-import { registrarPago } from "@/app/actions/pagos";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { crearIntencionPago, registrarPago } from "@/app/actions/pagos";
 import {
   MEDIOS_PAGO,
   ETIQUETA_MEDIO,
@@ -12,6 +13,15 @@ import {
 
 const soles = (n: number) =>
   new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" }).format(n);
+
+interface IntencionActiva {
+  intencionId: number;
+  medio: "yape" | "transferencia";
+  montoMostrar: string;
+  qrDataUrl: string | null;
+  claveIdempotencia: string;
+  cuentaBanco: string;
+}
 
 export default function PagoForm({
   cuotaId,
@@ -28,14 +38,24 @@ export default function PagoForm({
   deuda: number;
   moraDetenida: boolean;
 }) {
+  const router = useRouter();
   const [monto, setMonto] = useState(deuda.toFixed(2));
   const [medio, setMedio] = useState("efectivo");
+  const [recibido, setRecibido] = useState("");
+  const [errorRecibido, setErrorRecibido] = useState<string | undefined>(undefined);
   const [referencia, setReferencia] = useState("");
   const [errores, setErrores] = useState<ErroresPago>({});
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
+
+  // Estado del cobro digital (Yape QR / Transferencia con webhook)
+  const [intencion, setIntencion] = useState<IntencionActiva | null>(null);
+  const [estadoDigital, setEstadoDigital] = useState<"PENDIENTE" | "PAGADA" | "EXPIRADA">("PENDIENTE");
+  const [mostrarManual, setMostrarManual] = useState(false);
+  const [copiado, setCopiado] = useState<"monto" | "cuenta" | null>(null);
+
   const [pending, start] = useTransition();
-  // Una clave por formulario abierto: si se envía dos veces, el servidor no cobra dos veces.
+  // Clave para efectivo; para cobros digitales se usa intencion.claveIdempotencia.
   const clave = useRef<string>(crypto.randomUUID());
 
   const deudaC = Math.round(deuda * 100);
@@ -43,20 +63,141 @@ export default function PagoForm({
   const queda = montoC !== null && montoC <= deudaC ? (deudaC - montoC) / 100 : null;
   const aMora = montoC !== null ? Math.min(montoC, Math.round(mora * 100)) / 100 : 0;
 
+  const recibidoC = recibido.trim() ? parseMontoCentimos(recibido) : null;
+  const vuelto =
+    medio === "efectivo" && recibidoC !== null && montoC !== null && recibidoC >= montoC
+      ? (recibidoC - montoC) / 100
+      : null;
+
+  // Polling cada 2.5 s mientras el modal digital esté esperando pago real
+  useEffect(() => {
+    if (!intencion || estadoDigital !== "PENDIENTE") return;
+
+    let activo = true;
+    const consultar = async () => {
+      try {
+        const res = await fetch(`/api/pagos/intencion/${intencion.intencionId}`, {
+          cache: "no-store",
+        });
+        if (!res.ok || !activo) return;
+        const data = (await res.json()) as {
+          estado: "PENDIENTE" | "PAGADA" | "EXPIRADA" | "CANCELADA";
+          pagoId: number | null;
+          solicitudId: number;
+        };
+        if (!activo) return;
+
+        if (data.estado === "PAGADA" && data.pagoId) {
+          setEstadoDigital("PAGADA");
+          router.refresh();
+          router.push(`/prestamos/${data.solicitudId}/comprobante/${data.pagoId}`);
+        } else if (data.estado === "EXPIRADA" || data.estado === "CANCELADA") {
+          setEstadoDigital("EXPIRADA");
+        }
+      } catch {
+        // Reintenta silenciosamente en el siguiente intervalo
+      }
+    };
+
+    const timer = setInterval(consultar, 2500);
+    return () => {
+      activo = false;
+      clearInterval(timer);
+    };
+  }, [intencion, estadoDigital, router]);
+
+  function copiarTexto(texto: string, tipo: "monto" | "cuenta") {
+    navigator.clipboard?.writeText(texto).then(() => {
+      setCopiado(tipo);
+      setTimeout(() => setCopiado(null), 1500);
+    });
+  }
+
   function alEnviar(e: React.FormEvent) {
     e.preventDefault();
     setMensaje(null);
-    const errs = validarPago({ monto, medio, referencia }, deudaC);
-    setErrores(errs);
-    if (Object.keys(errs).length === 0) setConfirmando(true);
+    setErrorRecibido(undefined);
+
+    if (medio === "efectivo") {
+      const errs = validarPago({ monto, medio, referencia: "" }, deudaC);
+      setErrores(errs);
+
+      if (recibido.trim()) {
+        if (recibidoC === null) {
+          setErrorRecibido("Ingrese un monto recibido válido.");
+          return;
+        }
+        if (montoC !== null && recibidoC < montoC) {
+          setErrorRecibido("El monto recibido no puede ser menor al monto a pagar.");
+          return;
+        }
+      }
+
+      if (Object.keys(errs).length === 0) setConfirmando(true);
+      return;
+    }
+
+    // Yape o Transferencia: primero validamos solo el monto antes de abrir el cobro digital
+    const errsMonto = validarPago({ monto, medio: "efectivo", referencia: "" }, deudaC);
+    setErrores(errsMonto);
+    if (Object.keys(errsMonto).length > 0 || montoC === null) return;
+
+    start(async () => {
+      const res = await crearIntencionPago({
+        cuotaId,
+        montoCentimos: montoC,
+        medio: medio as "yape" | "transferencia",
+      });
+
+      if (!res.ok) {
+        setMensaje(res.mensaje);
+        return;
+      }
+
+      setReferencia("");
+      setErrores({});
+      setMostrarManual(false);
+      setEstadoDigital("PENDIENTE");
+      setIntencion({
+        intencionId: res.intencionId,
+        medio: medio as "yape" | "transferencia",
+        montoMostrar: res.montoMostrar,
+        qrDataUrl: res.qrDataUrl,
+        claveIdempotencia: res.claveIdempotencia,
+        cuentaBanco: res.cuentaBanco,
+      });
+    });
   }
 
-  function confirmar() {
+  function confirmarEfectivo() {
     start(async () => {
-      const r = await registrarPago(cuotaId, { monto, medio, referencia }, clave.current);
-      // Si salió bien, la acción redirige al comprobante.
+      const r = await registrarPago(cuotaId, { monto, medio: "efectivo", referencia: "" }, clave.current);
       if (r && !r.ok) {
         setConfirmando(false);
+        setMensaje(r.mensaje);
+        if (r.errores) setErrores(r.errores);
+      }
+    });
+  }
+
+  function confirmarManualDigital() {
+    if (!intencion) return;
+    setMensaje(null);
+    const errs = validarPago(
+      { monto: intencion.montoMostrar, medio: intencion.medio, referencia },
+      deudaC,
+    );
+    setErrores(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    start(async () => {
+      // Usa la misma claveIdempotencia de la intención para evitar cobros dobles si llega el webhook
+      const r = await registrarPago(
+        cuotaId,
+        { monto: intencion.montoMostrar, medio: intencion.medio, referencia },
+        intencion.claveIdempotencia,
+      );
+      if (r && !r.ok) {
         setMensaje(r.mensaje);
         if (r.errores) setErrores(r.errores);
       }
@@ -84,6 +225,7 @@ export default function PagoForm({
             </dd>
           </div>
         </dl>
+
         {moraDetenida && (
           <div className="aviso warn" role="status">
             Ya hubo una amortización este mes: la mora está detenida hasta fin de mes y se reanuda el día 1 del mes siguiente sobre el saldo.
@@ -132,6 +274,7 @@ export default function PagoForm({
                     onChange={() => {
                       setMedio(m.valor);
                       setErrores((p) => ({ ...p, medio: undefined, referencia: undefined }));
+                      setErrorRecibido(undefined);
                     }}
                   />
                   {m.etiqueta}
@@ -141,27 +284,30 @@ export default function PagoForm({
             {errores.medio && <span className="error">{errores.medio}</span>}
           </div>
 
-          {medio !== "efectivo" && (
+          {medio === "efectivo" && (
             <div className="campo">
-              <label htmlFor="referencia">N.º de operación *</label>
+              <label htmlFor="recibido">Monto recibido en ventanilla (S/)</label>
               <input
-                id="referencia"
-                value={referencia}
-                maxLength={30}
+                id="recibido"
+                inputMode="decimal"
+                placeholder="Ej. 20.00 (opcional)"
+                value={recibido}
                 onChange={(e) => {
-                  setReferencia(e.target.value);
-                  setErrores((p) => ({ ...p, referencia: undefined }));
+                  setRecibido(e.target.value);
+                  setErrorRecibido(undefined);
                 }}
-                className={errores.referencia ? "invalido" : ""}
-                aria-invalid={Boolean(errores.referencia)}
+                className={errorRecibido ? "invalido" : ""}
+                aria-invalid={Boolean(errorRecibido)}
                 autoComplete="off"
               />
-              {errores.referencia ? (
-                <span className="error">{errores.referencia}</span>
-              ) : (
+              {errorRecibido ? (
+                <span className="error">{errorRecibido}</span>
+              ) : vuelto !== null ? (
                 <span className="ayuda">
-                  {medio === "yape" ? "Número de operación que muestra la constancia de Yape." : "Número de operación de la transferencia."}
+                  Vuelto a entregar: <strong>{soles(vuelto)}</strong>
                 </span>
+              ) : (
+                <span className="ayuda">Opcional: calcule el vuelto antes de emitir el recibo.</span>
               )}
             </div>
           )}
@@ -169,7 +315,13 @@ export default function PagoForm({
 
         <div className="acciones">
           <button className="btn" type="submit" disabled={pending}>
-            Registrar pago
+            {pending
+              ? "Preparando…"
+              : medio === "yape"
+                ? "Generar QR de Yape"
+                : medio === "transferencia"
+                  ? "Generar cobro por transferencia"
+                  : "Registrar pago en efectivo"}
           </button>
           <button
             className="btn sec"
@@ -184,24 +336,189 @@ export default function PagoForm({
         </div>
       </div>
 
+      {/* Modal de confirmación para Efectivo */}
       {confirmando && (
         <div className="modal-fondo" role="dialog" aria-modal="true" aria-labelledby="conf-pago">
           <div className="modal">
-            <h2 id="conf-pago">Confirmar pago</h2>
+            <h2 id="conf-pago">Confirmar pago en efectivo</h2>
             <p>
-              Cuota {numero}: <strong>{soles((montoC ?? 0) / 100)}</strong> por {ETIQUETA_MEDIO[medio]}
-              {medio !== "efectivo" ? ` (op. ${referencia.trim().toUpperCase()})` : ""}.
+              Cuota {numero}: <strong>{soles((montoC ?? 0) / 100)}</strong> por {ETIQUETA_MEDIO[medio]}.
             </p>
+            {vuelto !== null && (
+              <p>
+                Recibido: <strong>{soles((recibidoC ?? 0) / 100)}</strong> — Vuelto:{" "}
+                <strong>{soles(vuelto)}</strong>.
+              </p>
+            )}
             <p className="sub" style={{ marginBottom: 0 }}>
               {aMora > 0 ? `${soles(aMora)} se aplican a la mora. ` : ""}
-              {queda !== null && queda > 0 ? `Quedará pendiente ${soles(queda)} de esta cuota.` : "La cuota quedará cancelada."}
+              {queda !== null && queda > 0
+                ? `Quedará pendiente ${soles(queda)} de esta cuota.`
+                : "La cuota quedará cancelada."}
             </p>
             <div className="acciones">
-              <button className="btn" type="button" onClick={confirmar} disabled={pending}>
+              <button className="btn" type="button" onClick={confirmarEfectivo} disabled={pending}>
                 {pending ? "Registrando…" : "Sí, registrar"}
               </button>
-              <button className="btn sec" type="button" onClick={() => setConfirmando(false)} disabled={pending}>
+              <button
+                className="btn sec"
+                type="button"
+                onClick={() => setConfirmando(false)}
+                disabled={pending}
+              >
                 Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal en vivo para Yape (QR) y Transferencia bancaria */}
+      {intencion && (
+        <div className="modal-fondo" role="dialog" aria-modal="true" aria-labelledby="cobro-digital">
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <h2 id="cobro-digital">
+              {intencion.medio === "yape" ? "Pagar cuota con Yape (QR)" : "Pagar cuota por transferencia"}
+            </h2>
+
+            <div
+              style={{
+                padding: "12px 14px",
+                borderRadius: 8,
+                border: "1px solid #d1d5db",
+                marginBottom: 14,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <div>
+                <div className="sub" style={{ margin: 0 }}>
+                  Monto exacto a pagar (cuota {numero})
+                </div>
+                <strong style={{ fontSize: 22 }}>S/ {intencion.montoMostrar}</strong>
+              </div>
+              <button
+                type="button"
+                className="btn sec"
+                onClick={() => copiarTexto(intencion.montoMostrar, "monto")}
+              >
+                {copiado === "monto" ? "Copiado" : "Copiar monto"}
+              </button>
+            </div>
+
+            {intencion.medio === "yape" && intencion.qrDataUrl && (
+              <div style={{ textAlign: "center", marginBottom: 14 }}>
+                <img
+                  src={intencion.qrDataUrl}
+                  alt="Código QR de Yape para pago de cuota"
+                  width={230}
+                  height={230}
+                  style={{ display: "inline-block", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                />
+                <p className="ayuda" style={{ marginTop: 6 }}>
+                  Escanee desde Yape e ingrese exactamente <strong>S/ {intencion.montoMostrar}</strong>.
+                </p>
+              </div>
+            )}
+
+            {intencion.medio === "transferencia" && (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  background: "#f9fafb",
+                  border: "1px solid #e5e7eb",
+                  marginBottom: 14,
+                }}
+              >
+                <div className="sub" style={{ margin: "0 0 4px" }}>
+                  Datos de cuenta destino
+                </div>
+                <div style={{ fontWeight: 600, wordBreak: "break-word" }}>{intencion.cuentaBanco}</div>
+                <button
+                  type="button"
+                  className="btn sec"
+                  style={{ marginTop: 8 }}
+                  onClick={() => copiarTexto(intencion.cuentaBanco, "cuenta")}
+                >
+                  {copiado === "cuenta" ? "Datos copiados" : "Copiar cuenta"}
+                </button>
+              </div>
+            )}
+
+            {estadoDigital === "PENDIENTE" && (
+              <div className="aviso warn" role="status" style={{ marginBottom: 12 }}>
+                {intencion.medio === "yape"
+                  ? "Esperando confirmación automática de Yape… Esta pantalla abrirá el comprobante al recibir el abono."
+                  : "Esperando confirmación automática del abono bancario…"}
+              </div>
+            )}
+
+            {estadoDigital === "PAGADA" && (
+              <div className="aviso" role="status" style={{ marginBottom: 12 }}>
+                Pago confirmado. Abriendo comprobante…
+              </div>
+            )}
+
+            {estadoDigital === "EXPIRADA" && (
+              <div className="aviso err" role="alert" style={{ marginBottom: 12 }}>
+                La orden de cobro expiró. Cierre este cuadro y genere una nueva.
+              </div>
+            )}
+
+            {/* Respaldo manual por si el correo o notificación tarda durante la demo */}
+            <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: 10, marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn sec"
+                style={{ width: "100%", marginBottom: mostrarManual ? 10 : 0 }}
+                onClick={() => setMostrarManual((v) => !v)}
+                disabled={pending || estadoDigital === "PAGADA"}
+              >
+                {mostrarManual
+                  ? "Ocultar confirmación manual"
+                  : "¿Ya pagó y no llega el aviso? Confirmar con N.º de operación"}
+              </button>
+
+              {mostrarManual && (
+                <div className="campo" style={{ marginTop: 6 }}>
+                  <label htmlFor="ref-manual">N.º de operación *</label>
+                  <input
+                    id="ref-manual"
+                    value={referencia}
+                    maxLength={30}
+                    onChange={(e) => {
+                      setReferencia(e.target.value);
+                      setErrores((p) => ({ ...p, referencia: undefined }));
+                    }}
+                    className={errores.referencia ? "invalido" : ""}
+                    placeholder="Ej. 01234567"
+                    autoComplete="off"
+                  />
+                  {errores.referencia && <span className="error">{errores.referencia}</span>}
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ marginTop: 8 }}
+                    onClick={confirmarManualDigital}
+                    disabled={pending}
+                  >
+                    {pending ? "Registrando…" : "Confirmar pago manualmente"}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="acciones" style={{ marginTop: 14 }}>
+              <button
+                className="btn sec"
+                type="button"
+                onClick={() => setIntencion(null)}
+                disabled={pending || estadoDigital === "PAGADA"}
+              >
+                Cerrar
               </button>
             </div>
           </div>

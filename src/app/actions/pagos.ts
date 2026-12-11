@@ -7,6 +7,8 @@ import { query, withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
 import { registrarPagoTx } from "@/lib/pagos";
 import type { ErroresPago, PagoInput } from "@/lib/pagoValidacion";
+import { calcularDeuda, type PagoCuota } from "@/lib/mora";
+import { puedeCobrar } from "@/lib/prestamos";
 
 export type PagoResultado = { ok: false; mensaje: string; errores?: ErroresPago } | undefined;
 
@@ -54,7 +56,6 @@ export async function registrarPago(cuotaId: number, entrada: PagoInput, clave: 
 
 export async function crearIntencionPago(datos: {
   cuotaId: number;
-  solicitudId: number;
   montoCentimos: number;
   medio: "yape" | "transferencia";
 }) {
@@ -63,6 +64,9 @@ export async function crearIntencionPago(datos: {
     return { ok: false as const, mensaje: "No tienes permiso para cobrar cuotas." };
   }
 
+  if (!Number.isInteger(datos.cuotaId) || datos.cuotaId <= 0) {
+    return { ok: false as const, mensaje: "Cuota no válida." };
+  }
   if (!Number.isInteger(datos.montoCentimos) || datos.montoCentimos <= 0) {
     return { ok: false as const, mensaje: "El monto a cobrar debe ser mayor a S/ 0.00." };
   }
@@ -70,6 +74,58 @@ export async function crearIntencionPago(datos: {
   const qrBase = process.env.YAPE_QR_BASE?.trim();
   if (datos.medio === "yape" && !qrBase) {
     return { ok: false as const, mensaje: "Falta configurar YAPE_QR_BASE en .env.local." };
+  }
+
+  const cuotas = await query<{
+    id: number;
+    total: string;
+    vencimiento: string;
+    estado: string;
+    solicitud_id: number;
+    agencia_id: number;
+    sol_estado: string;
+  }>(
+    `SELECT cu.id, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
+            cu.estado, cu.solicitud_id, s.agencia_id, s.estado AS sol_estado
+     FROM cuotas cu
+     JOIN solicitudes s ON s.id = cu.solicitud_id
+     WHERE cu.id = $1`,
+    [datos.cuotaId],
+  );
+
+  const cu = cuotas[0];
+  if (!cu || cu.sol_estado !== "Aprobada") {
+    return { ok: false as const, mensaje: "La cuota ya no existe." };
+  }
+  if (!puedeCobrar(usuario, cu.agencia_id)) {
+    return { ok: false as const, mensaje: "Solo puedes cobrar préstamos de tu sucursal." };
+  }
+  if (cu.estado === "Pagada") {
+    return { ok: false as const, mensaje: "Esta cuota ya está pagada." };
+  }
+
+  const hoy = (
+    await query<{ hoy: string }>(
+      "SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy",
+    )
+  )[0].hoy;
+
+  const prev = await query<{ fecha: string; monto: string }>(
+    "SELECT to_char(fecha_pago, 'YYYY-MM-DD') AS fecha, monto FROM pagos WHERE cuota_id = $1 ORDER BY id",
+    [datos.cuotaId],
+  );
+  const pagosPrevios: PagoCuota[] = prev.map((p) => ({ fecha: p.fecha, monto: Number(p.monto) }));
+  const deudaActual = calcularDeuda(cu.vencimiento, Number(cu.total), pagosPrevios, hoy);
+  if (deudaActual.pagada) {
+    return { ok: false as const, mensaje: "Esta cuota ya está pagada." };
+  }
+
+  const deudaC = Math.round(deudaActual.deuda * 100);
+  if (datos.montoCentimos > deudaC) {
+    return {
+      ok: false as const,
+      mensaje: `El monto supera la deuda actual (S/ ${(deudaC / 100).toFixed(2)}).`,
+    };
   }
 
   const clave = crypto.randomUUID();
@@ -89,7 +145,7 @@ export async function crearIntencionPago(datos: {
      RETURNING id`,
     [
       datos.cuotaId,
-      datos.solicitudId,
+      cu.solicitud_id,
       usuario.agenciaId,
       usuario.id,
       datos.medio,
