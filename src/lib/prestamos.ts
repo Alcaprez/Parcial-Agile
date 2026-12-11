@@ -51,7 +51,7 @@ export function parseConsulta(
   if (!tieneAgencia) agencia = "todas";
   const estado: FiltroEstado = estParam ?? (q ? "todos" : "activos");
 
-  const inicial = q === "" && agencia === agenciaPorDefecto && estado === "activos";
+  const inicial = !estParam && q === "" && agencia === agenciaPorDefecto && estado === "activos";
   return { q, agencia, estado, inicial };
 }
 

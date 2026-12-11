@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { registrarCliente, type ClienteExistente } from "@/app/actions/clientes";
 import { consultarDocumento } from "@/app/actions/consultaDocumento";
+import type { RepresentanteSunat } from "@/lib/jsonpe";
 import {
   clienteVacio,
   validarCliente,
@@ -35,9 +36,24 @@ export default function ClienteForm() {
   const [pending, start] = useTransition();
   const [consultando, setConsultando] = useState<keyof ClienteInput | null>(null);
   const [consulta, setConsulta] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [representantes, setRepresentantes] = useState<RepresentanteSunat[]>([]);
+  const [avisoRep, setAvisoRep] = useState<string | null>(null);
 
-  function consultar(campo: keyof ClienteInput) {
-    const numero = v[campo];
+  function elegirRepresentante(r: RepresentanteSunat) {
+    if (r.tipoDocumento === "DNI" && r.documentoCompleto) {
+      setV((prev) => ({ ...prev, repDni: r.numeroDocumento, repNombres: "", repApellidos: "" }));
+      consultar("repDni", r.numeroDocumento); // RENIEC llena nombres y apellidos
+    } else {
+      setV((prev) => ({ ...prev, repDni: "", repNombres: "", repApellidos: "" }));
+      setConsulta({
+        ok: false,
+        texto: `SUNAT no entrega el documento completo de ${r.nombre} (${r.numeroDocumento || "sin documento"}). Escriba su DNI completo y pulse «Consultar RENIEC».`,
+      });
+    }
+  }
+
+  function consultar(campo: keyof ClienteInput, numeroForzado?: string) {
+    const numero = numeroForzado ?? v[campo];
     const err = campo === "ruc" ? validarRuc(numero) : validarDni(numero);
     if (err) {
       setErrores((prev) => ({ ...prev, [campo]: err }));
@@ -66,6 +82,8 @@ export default function ClienteForm() {
           setConsulta({ ok: true, texto: `Identificado en RENIEC: ${p.apellidos}, ${p.nombres}.` });
         } else {
           const e = r.empresa;
+          setRepresentantes(r.representantes);
+          setAvisoRep(r.avisoRepresentantes ?? null);
           setV((prev) => ({
             ...prev,
             razonSocial: e.razonSocial,
@@ -95,6 +113,10 @@ export default function ClienteForm() {
     setExistente(null);
     setMensaje(null);
     if (CONSULTABLES.includes(name)) setConsulta(null);
+    if (name === "ruc") {
+      setRepresentantes([]);
+      setAvisoRep(null);
+    }
   }
 
   function alEnviar(e: React.FormEvent) {
@@ -249,6 +271,27 @@ export default function ClienteForm() {
       {!esPersona && (
         <div className="panel">
           <h2 style={{ fontSize: 16, margin: "0 0 12px" }}>Representante legal</h2>
+          {representantes.length > 0 && (
+            <div style={{ marginBottom: 16 }}>
+              <div className="ayuda" style={{ marginBottom: 8 }}>
+                Representantes registrados en SUNAT. Elija quién firma el préstamo:
+              </div>
+              {representantes.map((r, i) => (
+                <div
+                  key={`${r.numeroDocumento}-${i}`}
+                  style={{ display: "flex", gap: 12, alignItems: "center", padding: "6px 0", flexWrap: "wrap" }}
+                >
+                  <span style={{ flex: 1, minWidth: 220 }}>
+                    <strong>{r.nombre}</strong> · {r.cargo || "—"} · {r.tipoDocumento} {r.numeroDocumento}
+                  </span>
+                  <button type="button" className="btn sec" style={{ padding: "6px 12px", fontSize: 13 }} onClick={() => elegirRepresentante(r)}>
+                    Usar
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {avisoRep && <div className="aviso warn" role="status" style={{ marginBottom: 12 }}>{avisoRep}</div>}
           <div className="grid">{representante.map(pintar)}</div>
         </div>
       )}

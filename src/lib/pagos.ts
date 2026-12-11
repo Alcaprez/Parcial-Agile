@@ -19,7 +19,7 @@ const soles2 = (c: number) => (c / 100).toFixed(2);
 
 /**
  * Registra un pago de cuota dentro de una transacción ya abierta.
- * - Bloquea la fila de la cuota (dos cajeros no pueden cobrar a la vez la misma cuota).
+ * - Bloquea el préstamo y la cuota para serializar cobros y evitar saltos de orden.
  * - Recalcula la deuda (mora incluida) con la hora de Lima del servidor de BD.
  * - Aplica el pago primero a la mora y luego al saldo de la cuota.
  * - `clave` evita duplicar el cobro si se envía dos veces el mismo formulario.
@@ -52,29 +52,54 @@ export async function registrarPagoTx(
     };
   }
 
+  const cuotaRef = await q<{ solicitud_id: number }>(
+    "SELECT solicitud_id FROM cuotas WHERE id = $1",
+    [cuotaId],
+  );
+  if (!cuotaRef[0]) return { ok: false, mensaje: "La cuota ya no existe." };
+
+  // Serializa todos los pagos del préstamo antes de bloquear una cuota específica.
+  const solicitudes = await q<{ id: number; agencia_id: number; estado: string; cliente_id: number }>(
+    "SELECT id, agencia_id, estado, cliente_id FROM solicitudes WHERE id = $1 FOR UPDATE",
+    [cuotaRef[0].solicitud_id],
+  );
+  const solicitud = solicitudes[0];
+  if (!solicitud || solicitud.estado !== "Aprobada") {
+    return { ok: false, mensaje: "La cuota ya no existe." };
+  }
+  if (!puedeCobrar(user, solicitud.agencia_id)) {
+    return { ok: false, mensaje: "Solo puede registrar pagos de préstamos de su sucursal." };
+  }
+
   const c = await q<{
     id: number;
+    numero: number;
     total: string;
     vencimiento: string;
     estado: string;
     solicitud_id: number;
-    agencia_id: number;
-    sol_estado: string;
-    cliente_id: number;
   }>(
-    `SELECT cu.id, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento, cu.estado,
-            cu.solicitud_id, s.agencia_id, s.estado AS sol_estado, s.cliente_id
-       FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
-      WHERE cu.id = $1
+    `SELECT cu.id, cu.numero, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento, cu.estado,
+            cu.solicitud_id
+       FROM cuotas cu
+      WHERE cu.id = $1 AND cu.solicitud_id = $2
       FOR UPDATE OF cu`,
-    [cuotaId],
+    [cuotaId, solicitud.id],
   );
   const cu = c[0];
-  if (!cu || cu.sol_estado !== "Aprobada") return { ok: false, mensaje: "La cuota ya no existe." };
-  if (!puedeCobrar(user, cu.agencia_id)) {
-    return { ok: false, mensaje: "Solo puede registrar pagos de préstamos de su sucursal." };
-  }
+  if (!cu) return { ok: false, mensaje: "La cuota ya no existe." };
   if (cu.estado === "Pagada") return { ok: false, mensaje: "Esta cuota ya está pagada." };
+
+  const primeraPendiente = await q<{ numero: number }>(
+    "SELECT numero FROM cuotas WHERE solicitud_id = $1 AND estado <> 'Pagada' ORDER BY numero LIMIT 1",
+    [cu.solicitud_id],
+  );
+  if (primeraPendiente[0] && primeraPendiente[0].numero !== cu.numero) {
+    return {
+      ok: false,
+      mensaje: `Debe pagar primero la cuota ${primeraPendiente[0].numero}.`,
+    };
+  }
 
   const hoy = (
     await q<{ hoy: string }>("SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy")
@@ -106,7 +131,7 @@ export async function registrarPagoTx(
     [
       cuotaId,
       cu.solicitud_id,
-      cu.agencia_id,
+      solicitud.agencia_id,
       soles2(montoC),
       soles2(moraC),
       soles2(cuotaC),
@@ -128,7 +153,7 @@ export async function registrarPagoTx(
     await q("UPDATE cuotas SET estado = 'Pagada', pagada_en = $2::date WHERE id = $1", [cuotaId, hoy]);
   }
   // Si ya no debe nada vencido, el cliente vuelve a "En Orden".
-  await q("SELECT recalcular_estado_cliente($1)", [cu.cliente_id]);
+  await q("SELECT recalcular_estado_cliente($1)", [solicitud.cliente_id]);
 
   return { ok: true, pagoId: ins[0].id, solicitudId: cu.solicitud_id, comprobante: ins[0].comprobante };
 }
