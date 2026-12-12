@@ -149,6 +149,8 @@ export default function ClienteForm() {
             ok: !aviso,
             texto: `Identificado en SUNAT: ${e.razonSocial} (${e.estado || "—"} / ${e.condicion || "—"}).${aviso}`,
           });
+          // Un solo representante en SUNAT: se elige solo (con varios, el agente elige).
+          if (r.representantes.length === 1) elegirRepresentante(r.representantes[0]);
         }
       })
       .catch(() => {
@@ -240,6 +242,8 @@ export default function ClienteForm() {
       />
       {CONSULTABLES.includes(c.name) &&
         (identificado[c.name] ? (
+          // Representante único de SUNAT: solo se cambia cambiando el RUC.
+          c.name === "repDni" && representantes.length === 1 ? null : (
           <button
             type="button"
             className="btn sec"
@@ -248,6 +252,7 @@ export default function ClienteForm() {
           >
             Cambiar documento
           </button>
+          )
         ) : (
           <button
             type="button"
