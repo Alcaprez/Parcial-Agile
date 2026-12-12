@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { registrarCliente, type ClienteExistente } from "@/app/actions/clientes";
 import { consultarDocumento } from "@/app/actions/consultaDocumento";
 import type { RepresentanteSunat } from "@/lib/jsonpe";
@@ -26,6 +26,14 @@ type Campo = {
 const SOLO_DIGITOS: (keyof ClienteInput)[] = ["dni", "ruc", "telefono", "repDni"];
 // Campos de documento que se pueden verificar con API Perú (RENIEC / SUNAT).
 const CONSULTABLES: (keyof ClienteInput)[] = ["dni", "ruc", "repDni"];
+// Largo del documento: el botón Consultar se habilita al completarlo.
+const LARGO_DOC: Partial<Record<keyof ClienteInput, number>> = { dni: 8, repDni: 8, ruc: 11 };
+// Campo -> documento que lo llena y bloquea al identificarse en RENIEC/SUNAT.
+const DEPENDE_DE: Partial<Record<keyof ClienteInput, keyof ClienteInput>> = {
+  dni: "dni", nombres: "dni", apellidos: "dni",
+  ruc: "ruc", razonSocial: "ruc",
+  repDni: "repDni", repNombres: "repDni", repApellidos: "repDni",
+};
 
 export default function ClienteForm() {
   const [v, setV] = useState<ClienteInput>(clienteVacio);
@@ -38,12 +46,48 @@ export default function ClienteForm() {
   const [consulta, setConsulta] = useState<{ ok: boolean; texto: string } | null>(null);
   const [representantes, setRepresentantes] = useState<RepresentanteSunat[]>([]);
   const [avisoRep, setAvisoRep] = useState<string | null>(null);
+  // Documentos identificados en RENIEC/SUNAT: sus datos quedan bloqueados.
+  const [identificado, setIdentificado] = useState<Partial<Record<keyof ClienteInput, boolean>>>({});
+  // Último número consultado por campo (evita consultas repetidas y respuestas viejas).
+  const ultimaConsulta = useRef<Partial<Record<keyof ClienteInput, string>>>({});
+
+  const bloqueado = (name: keyof ClienteInput) => {
+    const doc = DEPENDE_DE[name];
+    return doc ? Boolean(identificado[doc]) : false;
+  };
+
+  function cambiarDocumento(campo: keyof ClienteInput) {
+    ultimaConsulta.current[campo] = undefined;
+    setConsulta(null);
+    setExistente(null);
+    setMensaje(null);
+    if (campo === "dni") {
+      setIdentificado((p) => ({ ...p, dni: false }));
+      setV((p) => ({ ...p, dni: "", nombres: "", apellidos: "" }));
+      setErrores((p) => ({ ...p, dni: "", nombres: "", apellidos: "" }));
+    } else if (campo === "ruc") {
+      ultimaConsulta.current.repDni = undefined;
+      setIdentificado((p) => ({ ...p, ruc: false, repDni: false }));
+      setV((p) => ({ ...p, ruc: "", razonSocial: "", repDni: "", repNombres: "", repApellidos: "" }));
+      setErrores((p) => ({ ...p, ruc: "", razonSocial: "", repDni: "", repNombres: "", repApellidos: "" }));
+      setRepresentantes([]);
+      setAvisoRep(null);
+    } else {
+      setIdentificado((p) => ({ ...p, repDni: false }));
+      setV((p) => ({ ...p, repDni: "", repNombres: "", repApellidos: "" }));
+      setErrores((p) => ({ ...p, repDni: "", repNombres: "", repApellidos: "" }));
+    }
+  }
 
   function elegirRepresentante(r: RepresentanteSunat) {
     if (r.tipoDocumento === "DNI" && r.documentoCompleto) {
+      ultimaConsulta.current.repDni = undefined;
+      setIdentificado((p) => ({ ...p, repDni: false }));
       setV((prev) => ({ ...prev, repDni: r.numeroDocumento, repNombres: "", repApellidos: "" }));
       consultar("repDni", r.numeroDocumento); // RENIEC llena nombres y apellidos
     } else {
+      ultimaConsulta.current.repDni = undefined;
+      setIdentificado((p) => ({ ...p, repDni: false }));
       setV((prev) => ({ ...prev, repDni: "", repNombres: "", repApellidos: "" }));
       setConsulta({
         ok: false,
@@ -61,9 +105,12 @@ export default function ClienteForm() {
     }
     setConsulta(null);
     setConsultando(campo);
+    ultimaConsulta.current[campo] = numero;
     consultarDocumento(campo === "ruc" ? "ruc" : "dni", numero)
       .then((r) => {
+        if (ultimaConsulta.current[campo] !== numero) return; // el número cambió mientras consultaba
         if (!r.ok) {
+          ultimaConsulta.current[campo] = undefined; // permite reintentar
           setConsulta({ ok: false, texto: r.mensaje });
           return;
         }
@@ -79,6 +126,7 @@ export default function ClienteForm() {
               ? { ...prev, dni: "", nombres: "", apellidos: "" }
               : { ...prev, repDni: "", repNombres: "", repApellidos: "" },
           );
+          if (p.nombres && p.apellidos) setIdentificado((prev) => ({ ...prev, [campo]: true }));
           setConsulta({ ok: true, texto: `Identificado en RENIEC: ${p.apellidos}, ${p.nombres}.` });
         } else {
           const e = r.empresa;
@@ -90,6 +138,7 @@ export default function ClienteForm() {
             direccion: prev.direccion.trim() ? prev.direccion : e.direccion,
           }));
           setErrores((prev) => ({ ...prev, ruc: "", razonSocial: "" }));
+          if (e.razonSocial) setIdentificado((prev) => ({ ...prev, ruc: true }));
           const aviso =
             e.estado && e.estado !== "ACTIVO"
               ? ` Atención: el RUC figura como ${e.estado}${e.condicion ? ` / ${e.condicion}` : ""}.`
@@ -102,7 +151,10 @@ export default function ClienteForm() {
           });
         }
       })
-      .catch(() => setConsulta({ ok: false, texto: "No se pudo realizar la consulta. Ingrese los datos manualmente." }))
+      .catch(() => {
+        ultimaConsulta.current[campo] = undefined;
+        setConsulta({ ok: false, texto: "No se pudo realizar la consulta. Ingrese los datos manualmente." });
+      })
       .finally(() => setConsultando(null));
   }
 
@@ -117,6 +169,7 @@ export default function ClienteForm() {
       setRepresentantes([]);
       setAvisoRep(null);
     }
+    if (LARGO_DOC[name]) ultimaConsulta.current[name] = undefined;
   }
 
   function alEnviar(e: React.FormEvent) {
@@ -148,11 +201,11 @@ export default function ClienteForm() {
     ? [
         { name: "nombres", label: "Nombres", max: 60 },
         { name: "apellidos", label: "Apellidos", max: 60 },
-        { name: "dni", label: "DNI", max: 8, inputMode: "numeric", ayuda: "8 dígitos" },
+        { name: "dni", label: "DNI", max: 8, inputMode: "numeric", ayuda: "8 dígitos. Luego pulse Consultar" },
       ]
     : [
         { name: "razonSocial", label: "Razón social", max: 120 },
-        { name: "ruc", label: "RUC", max: 11, inputMode: "numeric", ayuda: "11 dígitos" },
+        { name: "ruc", label: "RUC", max: 11, inputMode: "numeric", ayuda: "11 dígitos. Luego pulse Consultar" },
       ];
 
   const contacto: Campo[] = [
@@ -164,7 +217,7 @@ export default function ClienteForm() {
   const representante: Campo[] = [
     { name: "repNombres", label: "Nombres del representante", max: 60 },
     { name: "repApellidos", label: "Apellidos del representante", max: 60 },
-    { name: "repDni", label: "DNI del representante", max: 8, inputMode: "numeric", ayuda: "8 dígitos" },
+    { name: "repDni", label: "DNI del representante", max: 8, inputMode: "numeric", ayuda: "8 dígitos. Luego pulse Consultar" },
   ];
 
   const pintar = (c: Campo) => (
@@ -179,21 +232,33 @@ export default function ClienteForm() {
         value={v[c.name]}
         onChange={(e) => cambiar(c.name, e.target.value)}
         className={errores[c.name] ? "invalido" : ""}
+        readOnly={bloqueado(c.name)}
+        style={bloqueado(c.name) ? { background: "#f1f1f1", color: "#444" } : undefined}
         aria-invalid={Boolean(errores[c.name])}
         aria-describedby={errores[c.name] ? `${c.name}-err` : undefined}
         autoComplete="off"
       />
-      {CONSULTABLES.includes(c.name) && (
-        <button
-          type="button"
-          className="btn sec"
-          style={{ alignSelf: "flex-start", padding: "6px 12px", fontSize: 13 }}
-          onClick={() => consultar(c.name)}
-          disabled={consultando !== null}
-        >
-          {consultando === c.name ? "Consultando…" : c.name === "ruc" ? "Consultar SUNAT" : "Consultar RENIEC"}
-        </button>
-      )}
+      {CONSULTABLES.includes(c.name) &&
+        (identificado[c.name] ? (
+          <button
+            type="button"
+            className="btn sec"
+            style={{ alignSelf: "flex-start", padding: "6px 12px", fontSize: 13 }}
+            onClick={() => cambiarDocumento(c.name)}
+          >
+            Cambiar documento
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn sec"
+            style={{ alignSelf: "flex-start", padding: "6px 12px", fontSize: 13 }}
+            onClick={() => consultar(c.name)}
+            disabled={consultando !== null || v[c.name].length !== LARGO_DOC[c.name]}
+          >
+            {consultando === c.name ? "Consultando…" : c.name === "ruc" ? "Consultar SUNAT" : "Consultar RENIEC"}
+          </button>
+        ))}
       {errores[c.name] ? (
         <span className="error" id={`${c.name}-err`}>
           {errores[c.name]}
@@ -255,6 +320,9 @@ export default function ClienteForm() {
             onChange={(e) => {
               setErrores({});
               setExistente(null);
+              setConsulta(null);
+              setIdentificado({});
+              ultimaConsulta.current = {};
               setV((p) => ({ ...p, tipo: e.target.value === "empresa" ? "empresa" : "persona" }));
             }}
           >
