@@ -135,7 +135,7 @@ export default async function PrestamosPage({
         <>
           {consulta.inicial && (
             <p className="ayuda" style={{ margin: "0 0 10px", color: "var(--muted)" }}>
-              Cada fila es un préstamo y muestra su cuota corriente, que es la que toca cobrar. Los préstamos pagados, los judiciales y los de otras sucursales no se muestran aquí: búsquelos por DNI/RUC, nombre o código, o use los filtros.
+              Cada fila es un préstamo y muestra su cuota corriente, que es la que toca cobrar. Los préstamos pagados en días anteriores, los judiciales y los de otras sucursales no se muestran aquí: búsquelos por DNI/RUC, nombre o código, o use los filtros.
             </p>
           )}
           {res.truncado && (
