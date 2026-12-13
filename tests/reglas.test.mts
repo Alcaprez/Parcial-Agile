@@ -1,8 +1,8 @@
 // Pruebas de las reglas de cobranza (mora y colores). Ejecutar con: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calcularDeuda, colorCuota, colorPrestamo, finDeMes, inicioMesSiguiente, simularPago } from "../src/lib/mora.ts";
-import { errorMontoRecibido } from "../src/lib/pagoValidacion.ts";
+import { calcularDeuda, colorCuota, colorPrestamo, finDeMes, inicioMesSiguiente, moraTrasPago, simularPago } from "../src/lib/mora.ts";
+import { errorEfectivoRecibido, errorMontoRecibido } from "../src/lib/pagoValidacion.ts";
 
 const pago = (fecha: string, monto: number) => ({ fecha, monto });
 
@@ -187,4 +187,20 @@ test("pagos digitales: el monto visto en la cuenta debe coincidir al céntimo", 
   assert.equal(errorMontoRecibido("4.06", "4.06"), null);
   assert.equal(errorMontoRecibido("4,06", "4.06"), null);
   for (const mal of ["", "abc", "4.05", "4.07", "40.6"]) assert.ok(errorMontoRecibido(mal, "4.06"), mal);
+});
+
+test("efectivo: lo recibido es opcional y debe cubrir el pago", () => {
+  assert.equal(errorEfectivoRecibido("", "4.06"), null);
+  assert.equal(errorEfectivoRecibido("4.06", "4.06"), null);
+  assert.equal(errorEfectivoRecibido("10,00", "4.06"), null);
+  for (const mal of ["abc", "4.05", "0"]) assert.ok(errorEfectivoRecibido(mal, "4.06"), mal);
+});
+
+test("comprobante: indica si la mora quedó detenida o sigue corriendo", () => {
+  const tras = (monto: number, venc = "2026-12-03") =>
+    moraTrasPago(calcularDeuda(venc, 3.69, [{ fecha: "2026-12-13", monto }], "2026-12-13"), "2026-12-13");
+  assert.deepEqual(tras(0.37), { tipo: "corre", saldo: 3.69 });
+  assert.deepEqual(tras(2.22), { tipo: "detenida", hasta: "2026-12-31", reanuda: "2027-01-01", saldo: 1.84 });
+  assert.equal(tras(4.06), null);
+  assert.equal(tras(1, "2026-12-20"), null);
 });

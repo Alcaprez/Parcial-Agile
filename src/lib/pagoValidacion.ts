@@ -54,6 +54,19 @@ export function validarPago(raw: PagoInput, deudaCentimos?: number): ErroresPago
 }
 
 /**
+ * Efectivo: lo recibido en ventanilla es opcional, pero si se escribe debe cubrir el pago.
+ * Devuelve el error o null.
+ */
+export function errorEfectivoRecibido(recibido: string, monto: string): string | null {
+  if (!recibido.trim()) return null;
+  const r = parseMontoCentimos(recibido);
+  if (r === null) return "Ingrese un monto recibido válido.";
+  const m = parseMontoCentimos(monto);
+  if (m !== null && r < m) return "El monto recibido no puede ser menor al monto a pagar.";
+  return null;
+}
+
+/**
  * Cobro por Yape o transferencia confirmado a mano: quien cobra debe escribir cuánto figura en la
  * cuenta, y tiene que coincidir al céntimo con lo que se va a registrar. Devuelve el error o null.
  */

@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import { query } from "@/lib/db";
 import { fechaLima, soles } from "@/lib/formato";
-import { calcularDeuda } from "@/lib/mora";
+import { calcularDeuda, moraTrasPago, type MoraTrasPago } from "@/lib/mora";
 import { ETIQUETA_MEDIO } from "@/lib/pagoValidacion";
 import { usuarioActual } from "@/lib/session";
 import { fechaCorta } from "@/lib/etiquetasCobranza";
@@ -19,6 +19,7 @@ type Fila = {
   cuota_aplicada: string;
   medio: string;
   referencia: string | null;
+  efectivo_recibido: string | null;
   fecha_pago: string;
   pagado_en: Date;
   cuota_id: number;
@@ -51,9 +52,10 @@ export default async function ComprobantePage({
   let f: Fila | undefined;
   let saldoDespues = 0;
   let cuotaCancelada = false;
+  let mora: MoraTrasPago = null;
   try {
     const rows = await query<Fila>(
-      `SELECT p.id, p.comprobante, p.monto, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia,
+      `SELECT p.id, p.comprobante, p.monto, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia, p.efectivo_recibido,
               to_char(p.fecha_pago, 'YYYY-MM-DD') AS fecha_pago, p.pagado_en,
               cu.id AS cuota_id, cu.numero, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
               s.plazo_meses, s.codigo AS sol_codigo, ag.nombre AS agencia,
@@ -90,6 +92,7 @@ export default async function ComprobantePage({
         [f.cuota_id, f.id],
       );
       cuotaCancelada = d.pagada || cierre.length > 0;
+      if (!cuotaCancelada) mora = moraTrasPago(d, f.fecha_pago);
     }
   } catch (err) {
     console.error("comprobante:", err);
@@ -162,10 +165,35 @@ export default async function ComprobantePage({
                 {f.referencia ? ` · op. ${f.referencia}` : ""}
               </td>
             </tr>
+            {f.medio === "efectivo" && f.efectivo_recibido !== null && (
+              <>
+                <tr>
+                  <td>Efectivo recibido</td>
+                  <td>{soles(f.efectivo_recibido)}</td>
+                </tr>
+                <tr>
+                  <td>Vuelto entregado</td>
+                  <td>
+                    {soles(
+                      (Math.round(Number(f.efectivo_recibido) * 100) - Math.round(Number(f.monto) * 100)) / 100,
+                    )}
+                  </td>
+                </tr>
+              </>
+            )}
             <tr>
               <td>{cuotaCancelada ? "Estado de la cuota" : "Saldo pendiente de la cuota"}</td>
               <td>{cuotaCancelada ? "CANCELADA" : soles(saldoDespues)}</td>
             </tr>
+            {mora && (
+              <tr>
+                <td colSpan={2} style={{ textAlign: "left" }}>
+                  {mora.tipo === "detenida"
+                    ? `Amortización: mora detenida hasta el ${fechaCorta(mora.hasta)}; se reanuda el ${fechaCorta(mora.reanuda)} al 1 % diario sobre ${soles(mora.saldo)}.`
+                    : "La mora sigue corriendo al 1 % diario sobre el saldo de la cuota."}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
 
