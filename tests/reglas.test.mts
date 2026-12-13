@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calcularDeuda, colorCuota, colorPrestamo, finDeMes, inicioMesSiguiente, moraTrasPago, simularPago } from "../src/lib/mora.ts";
+import { evaluarCierre, etiquetaDiferencia, puedeRevisar } from "../src/lib/caja.ts";
 import { errorEfectivoRecibido, errorMontoRecibido } from "../src/lib/pagoValidacion.ts";
 
 const pago = (fecha: string, monto: number) => ({ fecha, monto });
@@ -203,4 +204,26 @@ test("comprobante: indica si la mora quedó detenida o sigue corriendo", () => {
   assert.deepEqual(tras(2.22), { tipo: "detenida", hasta: "2026-12-31", reanuda: "2027-01-01", saldo: 1.84 });
   assert.equal(tras(4.06), null);
   assert.equal(tras(1, "2026-12-20"), null);
+});
+
+test("caja: el cierre compara lo contado con lo registrado", () => {
+  assert.deepEqual(evaluarCierre(1500, "15", ""), { ok: true, contadoC: 1500, diferenciaC: 0 });
+  assert.deepEqual(evaluarCierre(0, "0", ""), { ok: true, contadoC: 0, diferenciaC: 0 });
+  assert.equal(evaluarCierre(1500, "", "").ok, false);
+  assert.equal(evaluarCierre(1500, "abc", "").ok, false);
+  // Con faltante o sobrante la observación es obligatoria.
+  assert.equal(evaluarCierre(1500, "14.50", "").ok, false);
+  assert.deepEqual(evaluarCierre(1500, "14,50", "Vuelto mal dado"), { ok: true, contadoC: 1450, diferenciaC: -50 });
+  assert.equal(etiquetaDiferencia(0), "Cuadra");
+  assert.equal(etiquetaDiferencia(-0.5), "Faltante");
+  assert.equal(etiquetaDiferencia(0.1), "Sobrante");
+});
+
+test("caja: nadie revisa su propio cierre; el admin revisa su sucursal y el dueño todas", () => {
+  const cierre = { usuario_id: 5, agencia_id: 1 };
+  assert.equal(puedeRevisar({ id: 2, rol: "administrador", agenciaId: 1 }, cierre), true);
+  assert.equal(puedeRevisar({ id: 3, rol: "administrador", agenciaId: 2 }, cierre), false);
+  assert.equal(puedeRevisar({ id: 9, rol: "agente", agenciaId: 1 }, cierre), false);
+  assert.equal(puedeRevisar({ id: 1, rol: "dueno", agenciaId: null }, cierre), true);
+  assert.equal(puedeRevisar({ id: 2, rol: "administrador", agenciaId: 1 }, { usuario_id: 2, agencia_id: 1 }), false);
 });
