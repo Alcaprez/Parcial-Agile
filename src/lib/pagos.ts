@@ -118,6 +118,19 @@ export async function registrarPagoTx(
   if (Object.keys(errores).length > 0) {
     return { ok: false, mensaje: "Revise los datos del pago.", errores };
   }
+
+  // Un número de operación respalda un solo pago. El candado evita que dos cobros simultáneos lo usen.
+  if (datos.medio !== "efectivo") {
+    await q("SELECT pg_advisory_xact_lock(hashtext($1))", [`${datos.medio}:${datos.referencia}`]);
+    const usado = await q<{ comprobante: string }>(
+      "SELECT comprobante FROM pagos WHERE medio = $1 AND referencia = $2 LIMIT 1",
+      [datos.medio, datos.referencia],
+    );
+    if (usado[0]) {
+      const error = `Ese número de operación ya se usó en el comprobante ${usado[0].comprobante}.`;
+      return { ok: false, mensaje: error, errores: { referencia: error } };
+    }
+  }
   const montoC = parseMontoCentimos(datos.monto) as number;
   const moraC = Math.min(montoC, Math.round(antes.mora * 100));
   const cuotaC = montoC - moraC;

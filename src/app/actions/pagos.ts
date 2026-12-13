@@ -6,7 +6,7 @@ import QRCode from "qrcode";
 import { query, withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
 import { registrarPagoTx } from "@/lib/pagos";
-import type { ErroresPago, PagoInput } from "@/lib/pagoValidacion";
+import { errorMontoRecibido, type ErroresPago, type PagoInput } from "@/lib/pagoValidacion";
 import { calcularDeuda, type PagoCuota } from "@/lib/mora";
 import { puedeCobrar } from "@/lib/prestamos";
 import { crearOrdenFlow, flowConfigurado } from "@/lib/flow";
@@ -15,10 +15,20 @@ export type PagoResultado = { ok: false; mensaje: string; errores?: ErroresPago 
 
 const CLAVE_RE = /^[A-Za-z0-9-]{16,64}$/;
 
-export async function registrarPago(cuotaId: number, entrada: PagoInput, clave: string): Promise<PagoResultado> {
+export async function registrarPago(
+  cuotaId: number,
+  entrada: PagoInput & { montoRecibido?: string },
+  clave: string,
+): Promise<PagoResultado> {
   const user = await usuarioActual();
   if (!user) redirect("/login");
   if (!CLAVE_RE.test(String(clave))) return { ok: false, mensaje: "Solicitud no válida. Recargue la página." };
+
+  // Se valida en el servidor: no basta con que el formulario lo exija.
+  if (String(entrada?.medio) !== "efectivo") {
+    const error = errorMontoRecibido(String(entrada?.montoRecibido ?? ""), String(entrada?.monto ?? ""));
+    if (error) return { ok: false, mensaje: error, errores: { montoRecibido: error } };
+  }
 
   let destino: string;
   try {

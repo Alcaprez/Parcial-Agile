@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calcularDeuda, colorCuota, colorPrestamo, finDeMes, inicioMesSiguiente, simularPago } from "../src/lib/mora.ts";
+import { errorMontoRecibido } from "../src/lib/pagoValidacion.ts";
 
 const pago = (fecha: string, monto: number) => ({ fecha, monto });
 
@@ -180,4 +181,10 @@ test("mora: pagar exactamente la deuda mostrada cancela la cuota", () => {
       assert.equal(calcularDeuda("2026-12-01", total, [pago(hoy, deuda)], hoy).pagada, true, total + " " + hoy);
     }
   }
+});
+
+test("pagos digitales: el monto visto en la cuenta debe coincidir al céntimo", () => {
+  assert.equal(errorMontoRecibido("4.06", "4.06"), null);
+  assert.equal(errorMontoRecibido("4,06", "4.06"), null);
+  for (const mal of ["", "abc", "4.05", "4.07", "40.6"]) assert.ok(errorMontoRecibido(mal, "4.06"), mal);
 });
