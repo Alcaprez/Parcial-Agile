@@ -104,9 +104,10 @@ export default function ClienteForm() {
       return;
     }
     setConsulta(null);
+    if (campo !== "repDni") setExistente(null);
     setConsultando(campo);
     ultimaConsulta.current[campo] = numero;
-    consultarDocumento(campo === "ruc" ? "ruc" : "dni", numero)
+    consultarDocumento(campo === "ruc" ? "ruc" : "dni", numero, campo !== "repDni")
       .then((r) => {
         if (ultimaConsulta.current[campo] !== numero) return; // el número cambió mientras consultaba
         if (!r.ok) {
@@ -114,6 +115,7 @@ export default function ClienteForm() {
           setConsulta({ ok: false, texto: r.mensaje });
           return;
         }
+        if (campo !== "repDni") setExistente(r.existente ?? null);
         if (r.tipo === "dni") {
           const p = r.persona;
           setV((prev) =>
@@ -376,7 +378,7 @@ export default function ClienteForm() {
       )}
 
       <div className="acciones">
-        <button className="btn" type="submit" disabled={pending}>
+        <button className="btn" type="submit" disabled={pending || existente !== null}>
           Registrar
         </button>
         <Link className="btn sec" href="/clientes">

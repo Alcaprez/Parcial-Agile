@@ -1,4 +1,5 @@
 import { query } from "./db";
+import type { ClienteExistente } from "@/app/actions/clientes";
 
 export type ClienteFila = {
   id: number;
@@ -88,4 +89,18 @@ export async function buscarClientes(
 
   const where = condiciones.length ? `WHERE ${condiciones.join(" AND ")}` : "";
   return query<ClienteFila>(`${BASE} ${where} ${ORDEN}`, params);
+}
+
+/** Cliente ya registrado con ese DNI (persona) o RUC (empresa), en cualquier sucursal. */
+export async function buscarPorDocumento(
+  tipo: "dni" | "ruc",
+  numero: string,
+): Promise<ClienteExistente | null> {
+  const columna = tipo === "dni" ? "c.dni" : "c.ruc";
+  const rows = await query<ClienteExistente>(
+    `SELECT c.id, c.codigo, c.tipo, ${NOMBRE_SQL} AS nombre, COALESCE(c.dni, c.ruc) AS documento
+       FROM clientes c WHERE ${columna} = $1`,
+    [numero],
+  );
+  return rows[0] ?? null;
 }
