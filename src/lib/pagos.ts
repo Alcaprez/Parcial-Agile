@@ -71,6 +71,11 @@ export async function registrarPagoTx(
     return { ok: false, mensaje: "Solo puede registrar pagos de préstamos de su sucursal." };
   }
 
+  const hoy = (
+    await q<{ hoy: string }>("SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy")
+  )[0].hoy;
+  await cerrarCuotasCubiertas(q, solicitud.id, hoy);
+
   const c = await q<{
     id: number;
     numero: number;
@@ -101,9 +106,6 @@ export async function registrarPagoTx(
     };
   }
 
-  const hoy = (
-    await q<{ hoy: string }>("SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy")
-  )[0].hoy;
   const prev = await q<{ fecha: string; monto: string }>(
     "SELECT to_char(fecha_pago, 'YYYY-MM-DD') AS fecha, monto FROM pagos WHERE cuota_id = $1 ORDER BY id",
     [cuotaId],
@@ -117,6 +119,19 @@ export async function registrarPagoTx(
   const errores = validarPago(datos, deudaC);
   if (Object.keys(errores).length > 0) {
     return { ok: false, mensaje: "Revise los datos del pago.", errores };
+  }
+
+  // Un número de operación respalda un solo pago. El candado evita que dos cobros simultáneos lo usen.
+  if (datos.medio !== "efectivo") {
+    await q("SELECT pg_advisory_xact_lock(hashtext($1))", [`${datos.medio}:${datos.referencia}`]);
+    const usado = await q<{ comprobante: string }>(
+      "SELECT comprobante FROM pagos WHERE medio = $1 AND referencia = $2 LIMIT 1",
+      [datos.medio, datos.referencia],
+    );
+    if (usado[0]) {
+      const error = `Ese número de operación ya se usó en el comprobante ${usado[0].comprobante}.`;
+      return { ok: false, mensaje: error, errores: { referencia: error } };
+    }
   }
   const montoC = parseMontoCentimos(datos.monto) as number;
   const moraC = Math.min(montoC, Math.round(antes.mora * 100));
@@ -156,6 +171,30 @@ export async function registrarPagoTx(
   await q("SELECT recalcular_estado_cliente($1)", [solicitud.cliente_id]);
 
   return { ok: true, pagoId: ins[0].id, solicitudId: cu.solicitud_id, comprobante: ins[0].comprobante };
+}
+
+/**
+ * Marca como pagadas las cuotas pendientes que ya quedaron cubiertas por sus pagos. Pasa con abonos
+ * parciales hechos antes de cambiar el cálculo de la mora: lo pagado alcanza para cerrarlas, pero
+ * seguían pendientes y bloqueaban el cobro de las siguientes. Se llama con el préstamo bloqueado.
+ */
+async function cerrarCuotasCubiertas(q: Q, solicitudId: number, hoy: string): Promise<void> {
+  const pendientes = await q<{ id: number; total: string; vencimiento: string }>(
+    `SELECT id, total, to_char(vencimiento, 'YYYY-MM-DD') AS vencimiento
+       FROM cuotas WHERE solicitud_id = $1 AND estado <> 'Pagada' ORDER BY numero`,
+    [solicitudId],
+  );
+  for (const c of pendientes) {
+    const prev = await q<{ fecha: string; monto: string }>(
+      "SELECT to_char(fecha_pago, 'YYYY-MM-DD') AS fecha, monto FROM pagos WHERE cuota_id = $1 ORDER BY id",
+      [c.id],
+    );
+    if (prev.length === 0) return; // sin pagos no puede estar cubierta, ni las que siguen
+    const pagos: PagoCuota[] = prev.map((p) => ({ fecha: p.fecha, monto: Number(p.monto) }));
+    if (!calcularDeuda(c.vencimiento, Number(c.total), pagos, hoy).pagada) return;
+    const ultimo = pagos.reduce((a, p) => (p.fecha > a ? p.fecha : a), pagos[0].fecha);
+    await q("UPDATE cuotas SET estado = 'Pagada', pagada_en = $2::date WHERE id = $1", [c.id, ultimo]);
+  }
 }
 
 /** Pasa un préstamo moroso a vía judicial (solo administrador de la sucursal). */

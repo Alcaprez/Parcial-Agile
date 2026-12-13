@@ -13,7 +13,7 @@ export const ETIQUETA_MEDIO: Record<string, string> = {
 };
 
 export type PagoInput = { monto: string; medio: string; referencia: string };
-export type ErroresPago = Partial<Record<"monto" | "medio" | "referencia", string>>;
+export type ErroresPago = Partial<Record<"monto" | "medio" | "referencia" | "montoRecibido", string>>;
 
 /** Monto en soles con hasta 2 decimales (acepta coma). Devuelve céntimos o null. */
 export function parseMontoCentimos(s: string): number | null {
@@ -51,4 +51,17 @@ export function validarPago(raw: PagoInput, deudaCentimos?: number): ErroresPago
       e.referencia = "El número de operación debe tener de 6 a 30 letras, números o guiones.";
   }
   return e;
+}
+
+/**
+ * Cobro por Yape o transferencia confirmado a mano: quien cobra debe escribir cuánto figura en la
+ * cuenta, y tiene que coincidir al céntimo con lo que se va a registrar. Devuelve el error o null.
+ */
+export function errorMontoRecibido(montoRecibido: string, monto: string): string | null {
+  const recibido = parseMontoCentimos(montoRecibido);
+  if (recibido === null) return "Escriba el monto que figura en su cuenta.";
+  if (recibido !== parseMontoCentimos(monto)) {
+    return "El monto recibido no coincide con el cobro. Si el cliente envió otro importe, cierre y genere el cobro por ese monto.";
+  }
+  return null;
 }

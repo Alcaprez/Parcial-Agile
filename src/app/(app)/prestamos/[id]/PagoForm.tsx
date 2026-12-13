@@ -10,6 +10,7 @@ import {
   ETIQUETA_MEDIO,
   parseMontoCentimos,
   validarPago,
+  errorMontoRecibido,
   type ErroresPago,
 } from "@/lib/pagoValidacion";
 
@@ -35,6 +36,7 @@ export default function PagoForm({
   moraDetenida,
   diasAtraso,
   hoy,
+  apruebaTransferencia,
 }: {
   cuotaId: number;
   numero: number;
@@ -44,6 +46,8 @@ export default function PagoForm({
   moraDetenida: boolean;
   diasAtraso: number;
   hoy: string;
+  /** Solo el administrador puede aprobar a mano una transferencia (respaldo si no llega el aviso). */
+  apruebaTransferencia: boolean;
 }) {
   const router = useRouter();
   const [monto, setMonto] = useState(deuda.toFixed(2));
@@ -59,8 +63,8 @@ export default function PagoForm({
   const [intencion, setIntencion] = useState<IntencionActiva | null>(null);
   const [estadoDigital, setEstadoDigital] = useState<"PENDIENTE" | "PAGADA" | "EXPIRADA">("PENDIENTE");
   const [mostrarManual, setMostrarManual] = useState(false);
-  // El cajero declara que vio el dinero en la cuenta antes de confirmar a mano.
-  const [montoVerificado, setMontoVerificado] = useState(false);
+  // El cajero escribe cuánto figura en la cuenta antes de confirmar a mano.
+  const [montoBanco, setMontoBanco] = useState("");
   const [copiado, setCopiado] = useState<"monto" | "cuenta" | null>(null);
 
   const [pending, start] = useTransition();
@@ -171,7 +175,7 @@ export default function PagoForm({
       setReferencia("");
       setErrores({});
       setMostrarManual(false);
-      setMontoVerificado(false);
+      setMontoBanco("");
       setEstadoDigital("PENDIENTE");
       setIntencion({
         intencionId: res.intencionId,
@@ -197,12 +201,14 @@ export default function PagoForm({
   }
 
   function confirmarManualDigital() {
-    if (!intencion || !montoVerificado) return;
+    if (!intencion) return;
     setMensaje(null);
     const errs = validarPago(
       { monto: intencion.montoMostrar, medio: intencion.medio, referencia },
       deudaC,
     );
+    const errorBanco = errorMontoRecibido(montoBanco, intencion.montoMostrar);
+    if (errorBanco) errs.montoRecibido = errorBanco;
     setErrores(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -210,7 +216,7 @@ export default function PagoForm({
       // Usa la misma claveIdempotencia de la intención para evitar cobros dobles si llega el webhook
       const r = await registrarPago(
         cuotaId,
-        { monto: intencion.montoMostrar, medio: intencion.medio, referencia },
+        { monto: intencion.montoMostrar, medio: intencion.medio, referencia, montoRecibido: montoBanco },
         intencion.claveIdempotencia,
       );
       if (r && !r.ok) {
@@ -515,7 +521,13 @@ export default function PagoForm({
               </div>
             )}
 
-            {/* Respaldo manual por si el correo o notificación tarda durante la demo */}
+            {/* Respaldo manual. Las transferencias solo las aprueba a mano el administrador. */}
+            {intencion.medio === "transferencia" && !apruebaTransferencia ? (
+              <p className="ayuda" style={{ borderTop: "1px solid #e5e7eb", paddingTop: 10, marginTop: 10 }}>
+                La transferencia se confirma sola cuando llega el aviso del banco con el monto exacto. Si no
+                llega, el administrador de la sucursal puede aprobarla después de revisar la cuenta.
+              </p>
+            ) : (
             <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: 10, marginTop: 10 }}>
               <button
                 type="button"
@@ -545,30 +557,36 @@ export default function PagoForm({
                     autoComplete="off"
                   />
                   {errores.referencia && <span className="error">{errores.referencia}</span>}
-                  <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 8 }}>
-                    <input
-                      type="checkbox"
-                      checked={montoVerificado}
-                      onChange={(e) => setMontoVerificado(e.target.checked)}
-                      style={{ width: "auto", marginTop: 3 }}
-                    />
-                    <span>
-                      Verifiqué en {intencion.medio === "yape" ? "Yape" : "la cuenta"} que llegaron exactamente{" "}
-                      <strong>S/ {intencion.montoMostrar}</strong>
-                    </span>
+                  <label htmlFor="monto-banco" style={{ marginTop: 8 }}>
+                    Monto recibido según {intencion.medio === "yape" ? "Yape" : "el banco"} (S/) *
                   </label>
+                  <input
+                    id="monto-banco"
+                    inputMode="decimal"
+                    value={montoBanco}
+                    onChange={(e) => {
+                      setMontoBanco(e.target.value);
+                      setErrores((p) => ({ ...p, montoRecibido: undefined }));
+                    }}
+                    className={errores.montoRecibido ? "invalido" : ""}
+                    aria-invalid={Boolean(errores.montoRecibido)}
+                    placeholder="Escriba lo que ve en su cuenta"
+                    autoComplete="off"
+                  />
+                  {errores.montoRecibido && <span className="error">{errores.montoRecibido}</span>}
                   <button
                     type="button"
                     className="btn"
                     style={{ marginTop: 8 }}
                     onClick={confirmarManualDigital}
-                    disabled={pending || !montoVerificado}
+                    disabled={pending}
                   >
                     {pending ? "Registrando…" : "Confirmar pago manualmente"}
                   </button>
                 </div>
               )}
             </div>
+            )}
 
             <div className="acciones" style={{ marginTop: 14 }}>
               <button

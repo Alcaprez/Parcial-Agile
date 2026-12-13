@@ -118,6 +118,7 @@ export default async function PrestamoDetalleHtml({
           moraDetenida={aPagar.deuda.moraDetenida}
           diasAtraso={aPagar.deuda.diasAtraso}
           hoy={p.hoy}
+          apruebaTransferencia={user.rol === "administrador"}
         />
       )}
 
