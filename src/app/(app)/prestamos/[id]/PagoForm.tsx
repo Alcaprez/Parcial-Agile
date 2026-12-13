@@ -263,10 +263,8 @@ export default function PagoForm({
             {sim.cancela
               ? "Con este pago la cuota queda cancelada."
               : sim.amortiza
-                ? `Amortización: cubre toda la mora y baja el saldo. La mora queda detenida hasta el ${fechaCorta(sim.detenidaHasta ?? hoy)} y se reanuda el ${fechaCorta(sim.reanudaEl ?? hoy)} sobre el saldo restante (${soles(sim.saldoRestante)}).`
-                : sim.aCuota === 0
-                  ? "Este monto solo cubre mora: la mora seguirá corriendo sobre la cuota."
-                  : `Para detener la mora este mes falta cubrir ${soles(sim.faltaParaAmortizar)} más de mora: la mora seguirá corriendo.`}
+                ? `Amortización: cubre toda la mora y al menos el 25 % del saldo. La mora queda detenida hasta el ${fechaCorta(sim.detenidaHasta ?? hoy)} y se reanuda el ${fechaCorta(sim.reanudaEl ?? hoy)} sobre el saldo restante (${soles(sim.saldoRestante)}).`
+                : `Para detener la mora este mes hay que pagar toda la mora y al menos el 25 % del saldo de la cuota: faltan ${soles(sim.faltaParaAmortizar)} más. Mientras tanto la mora seguirá corriendo.`}
           </div>
         )}
         {mensaje && (

@@ -49,10 +49,11 @@ test("mora: un abono antes del vencimiento no detiene la mora", () => {
   assert.equal(d.mora, 4); // 5 días × 0.80
 });
 
-test("datos reales SOL-0007: abono de S/ 30 el 08-dic deja deuda de S/ 358.76", () => {
+test("datos reales SOL-0007: abono de S/ 30 el 08-dic no detiene la mora (deuda S/ 373.11 al 12-dic)", () => {
   const d = calcularDeuda("2026-12-01", 363.33, [pago("2026-12-08", 30)], "2026-12-12");
-  assert.equal(d.deuda, 358.76);
-  assert.equal(d.moraDetenida, true);
+  assert.equal(d.deuda, 373.11); // 358.76 de saldo + 14.35 de mora que siguió corriendo
+  // S/ 4.57 de cuota no llega al 25 % del saldo: la mora ya no se detiene.
+  assert.equal(d.moraDetenida, false);
 });
 
 test("datos reales SOL-0001: 20 días de atraso → mora S/ 29.08 y cuota cancelada", () => {
@@ -145,13 +146,13 @@ test("color del préstamo: pagó la cuota del mes y la próxima es del mes sigui
 test("simularPago coincide con calcularDeuda: amortiza y detiene la mora", () => {
   const hoy = "2026-12-10";
   const antes = calcularDeuda("2026-12-01", 100, [], hoy); // mora 9
-  const sim = simularPago({ saldo: antes.saldo, mora: antes.mora, diasAtraso: antes.diasAtraso }, 29, hoy);
+  const sim = simularPago({ saldo: antes.saldo, mora: antes.mora, diasAtraso: antes.diasAtraso }, 34, hoy);
   assert.equal(sim.amortiza, true);
   assert.equal(sim.moraRestante, 0);
-  assert.equal(sim.saldoRestante, 80);
+  assert.equal(sim.saldoRestante, 75);
   assert.equal(sim.detenidaHasta, "2026-12-31");
   assert.equal(sim.reanudaEl, "2027-01-01");
-  const despues = calcularDeuda("2026-12-01", 100, [{ fecha: hoy, monto: 29 }], "2026-12-20");
+  const despues = calcularDeuda("2026-12-01", 100, [{ fecha: hoy, monto: 34 }], "2026-12-20");
   assert.equal(despues.moraDetenida, true);
   assert.equal(despues.mora, 0);
 });
@@ -162,7 +163,7 @@ test("simularPago: pagar solo la mora o menos no detiene la mora", () => {
   assert.equal(s1.amortiza, false);
   const s2 = simularPago({ saldo: 100, mora: 9, diasAtraso: 9 }, 5, hoy);
   assert.equal(s2.amortiza, false);
-  assert.equal(s2.faltaParaAmortizar, 4);
+  assert.equal(s2.faltaParaAmortizar, 29); // 4 de mora + 25 de cuota (25 % de 100)
   const s3 = simularPago({ saldo: 100, mora: 9, diasAtraso: 9 }, 109, hoy);
   assert.equal(s3.cancela, true);
   assert.equal(s3.amortiza, false);
@@ -226,4 +227,22 @@ test("caja: nadie revisa su propio cierre; el admin revisa su sucursal y el due�
   assert.equal(puedeRevisar({ id: 9, rol: "agente", agenciaId: 1 }, cierre), false);
   assert.equal(puedeRevisar({ id: 1, rol: "dueno", agenciaId: null }, cierre), true);
   assert.equal(puedeRevisar({ id: 2, rol: "administrador", agenciaId: 1 }, { usuario_id: 2, agencia_id: 1 }), false);
+});
+
+test("mora: amortizar exige el 25 % del saldo (cuota de S/ 100, mora de S/ 4 al 05-dic)", () => {
+  // 4 de mora + 24 de cuota (24 %): no alcanza.
+  const poco = calcularDeuda("2026-12-01", 100, [pago("2026-12-05", 28)], "2026-12-10");
+  assert.equal(poco.moraDetenida, false);
+  assert.equal(poco.mora, 3.8); // 5 días × 1 % de 76
+  // 4 de mora + 25 de cuota (25 % exacto): sí.
+  const justo = calcularDeuda("2026-12-01", 100, [pago("2026-12-05", 29)], "2026-12-10");
+  assert.equal(justo.moraDetenida, true);
+  assert.equal(justo.mora, 0);
+  assert.equal(justo.saldo, 75);
+});
+
+test("mora: tras amortizar, la mora se reanuda el mes siguiente sobre el saldo restante", () => {
+  const d = calcularDeuda("2026-12-01", 100, [pago("2026-12-05", 29)], "2027-01-05");
+  assert.equal(d.saldo, 75);
+  assert.equal(d.mora, 3.75); // 5 días × 1 % de 75
 });
