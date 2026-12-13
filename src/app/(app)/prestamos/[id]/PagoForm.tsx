@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { crearIntencionPago, registrarPago } from "@/app/actions/pagos";
+import { simularPago } from "@/lib/mora";
+import { fechaCorta } from "@/lib/etiquetasCobranza";
 import {
   MEDIOS_PAGO,
   ETIQUETA_MEDIO,
@@ -31,6 +33,8 @@ export default function PagoForm({
   mora,
   deuda,
   moraDetenida,
+  diasAtraso,
+  hoy,
 }: {
   cuotaId: number;
   numero: number;
@@ -38,6 +42,8 @@ export default function PagoForm({
   mora: number;
   deuda: number;
   moraDetenida: boolean;
+  diasAtraso: number;
+  hoy: string;
 }) {
   const router = useRouter();
   const [monto, setMonto] = useState(deuda.toFixed(2));
@@ -65,6 +71,11 @@ export default function PagoForm({
   const montoC = parseMontoCentimos(monto);
   const queda = montoC !== null && montoC <= deudaC ? (deudaC - montoC) / 100 : null;
   const aMora = montoC !== null ? Math.min(montoC, Math.round(mora * 100)) / 100 : 0;
+  // Qué pasará con la mora si se cobra este monto (mismas reglas que el servidor).
+  const sim =
+    montoC !== null && montoC > 0 && montoC <= deudaC
+      ? simularPago({ saldo, mora, diasAtraso }, montoC / 100, hoy)
+      : null;
 
   const recibidoC = recibido.trim() ? parseMontoCentimos(recibido) : null;
   const vuelto =
@@ -234,6 +245,17 @@ export default function PagoForm({
         {moraDetenida && (
           <div className="aviso warn" role="status">
             Ya hubo una amortización este mes: la mora está detenida hasta fin de mes y se reanuda el día 1 del mes siguiente sobre el saldo.
+          </div>
+        )}
+        {sim && diasAtraso > 0 && !moraDetenida && (
+          <div className={`aviso ${sim.amortiza || sim.cancela ? "ok" : "warn"}`} role="status">
+            {sim.cancela
+              ? "Con este pago la cuota queda cancelada."
+              : sim.amortiza
+                ? `Amortización: cubre toda la mora y baja el saldo. La mora queda detenida hasta el ${fechaCorta(sim.detenidaHasta ?? hoy)} y se reanuda el ${fechaCorta(sim.reanudaEl ?? hoy)} sobre el saldo restante (${soles(sim.saldoRestante)}).`
+                : sim.aCuota === 0
+                  ? "Este monto solo cubre mora: la mora seguirá corriendo sobre la cuota."
+                  : `Para detener la mora este mes falta cubrir ${soles(sim.faltaParaAmortizar)} más de mora: la mora seguirá corriendo.`}
           </div>
         )}
         {mensaje && (

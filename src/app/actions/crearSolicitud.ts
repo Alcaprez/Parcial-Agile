@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
+import { ESTADO_CLIENTE_SQL } from "@/lib/clientes";
 import {
   LIMITE_CLIENTE,
   TASA_MENSUAL,
@@ -21,7 +22,8 @@ export type SolicitudResultado =
 type Salida =
   | { tipo: "ok"; codigo: string }
   | { tipo: "limite"; disponible: number }
-  | { tipo: "noexiste" };
+  | { tipo: "noexiste" }
+  | { tipo: "estado"; estado: string };
 
 export async function crearSolicitud(
   clienteId: number,
@@ -53,6 +55,13 @@ export async function crearSolicitud(
         [clienteId],
       );
       if (!c[0]) return { tipo: "noexiste" };
+
+      // Solo un cliente "En Orden" (sin cuotas vencidas) puede pedir un préstamo nuevo.
+      const est = await q<{ estado: string }>(
+        `SELECT ${ESTADO_CLIENTE_SQL} AS estado FROM clientes c WHERE c.id = $1`,
+        [clienteId],
+      );
+      if (est[0]?.estado !== "En Orden") return { tipo: "estado", estado: est[0]?.estado ?? "" };
 
       const lim = await q<{ excede: boolean; disponible: string }>(
         `SELECT $2::numeric > ($3::numeric - COALESCE(SUM(monto), 0)) AS excede,
@@ -92,6 +101,12 @@ const ins = await q<{ codigo: string }>(
   }
 
   if (salida.tipo === "noexiste") return { ok: false, mensaje: "El cliente ya no existe." };
+  if (salida.tipo === "estado") {
+    return {
+      ok: false,
+      mensaje: `El cliente está ${salida.estado} (tiene cuotas vencidas). Debe ponerse al día para pedir otro préstamo.`,
+    };
+  }
   if (salida.tipo === "limite") {
     return {
       ok: false,

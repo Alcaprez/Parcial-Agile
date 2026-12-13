@@ -15,13 +15,35 @@ const NOMBRE_SQL = `CASE WHEN c.tipo = 'persona'
                          THEN c.apellidos || ' ' || c.nombres
                          ELSE c.razon_social END`;
 
+/**
+ * Estado del cliente calculado al momento (mismas reglas que `recalcular_estado_cliente`), para no
+ * depender de la columna guardada, que solo se actualiza al pagar y puede quedar desfasada.
+ * Extrajudicial: cuota vencida impaga de un préstamo decidido hace más de 12 meses.
+ * Moroso: cualquier otra cuota vencida impaga. En Orden: el resto.
+ */
+export const ESTADO_CLIENTE_SQL = `(
+  CASE
+    WHEN EXISTS (
+      SELECT 1 FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
+       WHERE s.cliente_id = c.id AND cu.estado <> 'Pagada'
+         AND cu.vencimiento < (now() AT TIME ZONE 'America/Lima')::date
+         AND s.decidido_en IS NOT NULL AND s.decidido_en < (now() - INTERVAL '12 months')
+    ) THEN 'Extrajudicial'
+    WHEN EXISTS (
+      SELECT 1 FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
+       WHERE s.cliente_id = c.id AND cu.estado <> 'Pagada'
+         AND cu.vencimiento < (now() AT TIME ZONE 'America/Lima')::date
+    ) THEN 'Moroso'
+    ELSE 'En Orden'
+  END)`;
+
 const BASE = `
   SELECT c.id, c.codigo, c.tipo,
          ${NOMBRE_SQL} AS nombre,
          COALESCE(c.dni, c.ruc) AS documento,
          c.telefono,
          a.nombre AS agencia,
-         c.estado AS estado
+         ${ESTADO_CLIENTE_SQL} AS estado
     FROM clientes c
     JOIN agencias a ON a.id = c.agencia_id`;
 

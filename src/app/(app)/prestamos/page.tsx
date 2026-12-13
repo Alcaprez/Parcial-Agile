@@ -11,23 +11,33 @@ import {
   type ResultadoLista,
 } from "@/lib/prestamos";
 import { ETIQUETA_COLOR, claseFila, fechaCorta } from "@/lib/etiquetasCobranza";
+import { finDeMes } from "@/lib/mora";
 
 export const metadata = { title: "Préstamos — ALGARROBO" };
 
 export default async function PrestamosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string | string[]; agencia?: string | string[]; estado?: string | string[] }>;
+  searchParams: Promise<{
+    q?: string | string[];
+    qprev?: string | string[];
+    agencia?: string | string[];
+    estado?: string | string[];
+    color?: string | string[];
+  }>;
 }) {
   const user = await usuarioActual();
   if (!user) redirect("/login");
 
   const sp = await searchParams;
+  const uno = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const consulta = parseConsulta(
     {
-      q: Array.isArray(sp.q) ? sp.q[0] : sp.q,
-      agencia: Array.isArray(sp.agencia) ? sp.agencia[0] : sp.agencia,
-      estado: Array.isArray(sp.estado) ? sp.estado[0] : sp.estado,
+      q: uno(sp.q),
+      qprev: uno(sp.qprev),
+      agencia: uno(sp.agencia),
+      estado: uno(sp.estado),
+      color: uno(sp.color),
     },
     user,
   );
@@ -42,6 +52,19 @@ export default async function PrestamosPage({
 
   const tieneAgencia = user.agenciaId !== null;
 
+  // Enlace de un contador de la leyenda: mismos filtros + ese color (pulsarlo de nuevo lo quita).
+  const hrefColor = (color: "rojo" | "amarillo" | "verde" | "negro") => {
+    const u = new URLSearchParams();
+    if (consulta.q) {
+      u.set("q", consulta.q);
+      u.set("qprev", consulta.q); // mismo texto: los filtros mandan
+    }
+    u.set("agencia", consulta.agencia);
+    u.set("estado", consulta.estado);
+    if (consulta.color !== color) u.set("color", color);
+    return `/prestamos?${u.toString()}`;
+  };
+
   return (
     <>
       <h1>Préstamos</h1>
@@ -53,6 +76,8 @@ export default async function PrestamosPage({
       </p>
 
       <form action="/prestamos" method="get" role="search" className="panel">
+        {/* Texto de la búsqueda anterior: si cambia, es una búsqueda nueva y se busca en todo. */}
+        <input type="hidden" name="qprev" value={consulta.q} />
         <div className="filtros">
           <div className="campo">
             <label htmlFor="q">Buscar</label>
@@ -95,25 +120,21 @@ export default async function PrestamosPage({
             )}
           </div>
         </div>
-        <p className="ayuda" style={{ margin: "8px 0 0", color: "var(--muted)" }}>
-          Al buscar por DNI/RUC, nombre o código se busca en todas las sucursales e incluye los pagados y
-          los judiciales. Use los filtros para acotar el resultado.
-        </p>
       </form>
 
       <div className="leyenda" aria-label="Leyenda de colores">
-        <span className="chip rojo">
+        <Link href={hrefColor("rojo")} className={`chip rojo${consulta.color === "rojo" ? " activo" : ""}`}>
           <i /> Moroso{res ? ` (${res.conteo.rojo})` : ""}
-        </span>
-        <span className="chip amarillo">
+        </Link>
+        <Link href={hrefColor("amarillo")} className={`chip amarillo${consulta.color === "amarillo" ? " activo" : ""}`}>
           <i /> Vence hoy{res ? ` (${res.conteo.amarillo})` : ""}
-        </span>
-        <span className="chip verde">
-          <i /> Vence esta semana{res ? ` (${res.conteo.verde})` : ""}
-        </span>
-        <span className="chip negro">
+        </Link>
+        <Link href={hrefColor("verde")} className={`chip verde${consulta.color === "verde" ? " activo" : ""}`}>
+          <i /> Vence esta semana, hasta el domingo{res ? ` (${res.conteo.verde})` : ""}
+        </Link>
+        <Link href={hrefColor("negro")} className={`chip negro${consulta.color === "negro" ? " activo" : ""}`}>
           <i /> Pagada{res ? ` (${res.conteo.negro})` : ""}
-        </span>
+        </Link>
       </div>
 
       {res === null ? (
@@ -127,17 +148,12 @@ export default async function PrestamosPage({
         <div className="panel vacio">
           <p>
             {consulta.inicial
-              ? "No hay préstamos con cuota del mes actual ni morosos en su sucursal"
+              ? "No hay préstamos vigentes en el mes actual ni morosos en su sucursal"
               : "No se encontraron préstamos con esos criterios"}
           </p>
         </div>
       ) : (
         <>
-          {consulta.inicial && (
-            <p className="ayuda" style={{ margin: "0 0 10px", color: "var(--muted)" }}>
-              Cada fila es un préstamo y muestra su cuota corriente, que es la que toca cobrar. Los préstamos pagados en días anteriores, los judiciales y los de otras sucursales no se muestran aquí: búsquelos por DNI/RUC, nombre o código, o use los filtros.
-            </p>
-          )}
           {res.truncado && (
             <div className="aviso warn" role="status">
               Se muestran los primeros {LIMITE_FILAS} préstamos. Afine la búsqueda para ver el resto.
@@ -180,11 +196,18 @@ export default async function PrestamosPage({
                     <td className="num">{f.deuda.mora > 0 ? soles(f.deuda.mora) : "—"}</td>
                     <td className="num">
                       {f.pagada ? "—" : soles(f.deuda.deuda)}
-                      {f.saldoPrestamo > 0 && <small>saldo {soles(f.saldoPrestamo)}</small>}
                     </td>
                     <td>
                       <strong>{ETIQUETA_COLOR[f.color]}</strong>
-                      {f.deuda.moraDetenida && !f.pagada && <small>Mora detenida este mes</small>}
+                      {f.pagada && f.pagadaEn && <small>Cuota {f.numero} pagada el {fechaCorta(f.pagadaEn)}</small>}
+                      {f.proxNumero !== null && (
+                        <small>
+                          Próxima: cuota {f.proxNumero}, vence {fechaCorta(f.proxVence ?? "")}
+                        </small>
+                      )}
+                      {f.deuda.moraDetenida && !f.pagada && (
+                        <small>Mora detenida hasta el {fechaCorta(finDeMes(res.hoy))}</small>
+                      )}
                       {f.color === "rojo" && (
                         <small>
                           {f.deuda.diasAtraso} días de atraso
@@ -194,7 +217,7 @@ export default async function PrestamosPage({
                     </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       {f.puedePagar && (
-                        <Link href={`/prestamos/${f.solicitudId}?pagar=${f.cuotaId}#pago`}>Pagar</Link>
+                        <Link href={`/prestamos/${f.solicitudId}?pagar=${f.proxCuotaId ?? f.cuotaId}#pago`}>Pagar</Link>
                       )}
                       {f.puedePagar && " · "}
                       <Link href={`/prestamos/${f.solicitudId}`}>Ver</Link>

@@ -157,3 +157,95 @@ export function colorCuota(vencimiento: string, pagada: boolean, hoy: string): C
   if (vencimiento <= semanaDe(hoy).domingo) return "verde";
   return "ninguno";
 }
+
+/* ---------------- Fechas del mes ---------------- */
+
+/** Último día del mes de `f` (YYYY-MM-DD). */
+export function finDeMes(f: string): string {
+  const [y, m] = f.split("-").map(Number);
+  return fmt(Date.UTC(y, m, 0));
+}
+
+/** Primer día del mes siguiente al de `f`. */
+export function inicioMesSiguiente(f: string): string {
+  return sumarDias(finDeMes(f), 1);
+}
+
+/* ---------------- Color del préstamo ---------------- */
+
+/**
+ * Color de la fila de un PRÉSTAMO (no de una sola cuota). Gana la situación más urgente:
+ *  - rojo: alguna cuota venció antes de hoy y sigue sin pagar;
+ *  - amarillo: la cuota pendiente más antigua vence hoy;
+ *  - verde: vence de mañana al domingo de esta semana (aunque sea del mes siguiente);
+ *  - negro: no queda nada pendiente este mes ni esta semana y ya se pagó una cuota de este mes
+ *    (o se pagó este mes una cuota atrasada): el préstamo está al día;
+ *  - ninguno: la cuota pendiente vence más adelante este mes.
+ *
+ * `pendienteVence` = vencimiento de la cuota pendiente más antigua (null si no queda ninguna:
+ * préstamo cancelado, que se ve en negro al buscarlo).
+ */
+export function colorPrestamo(
+  pendienteVence: string | null,
+  pagoEsteMes: boolean,
+  hoy: string,
+): ColorCuota {
+  if (pendienteVence === null) return "negro";
+  const c = colorCuota(pendienteVence, false, hoy);
+  if (c !== "ninguno") return c;
+  if (pagoEsteMes && pendienteVence >= inicioMesSiguiente(hoy)) return "negro";
+  return "ninguno";
+}
+
+/* ---------------- Vista previa de un pago ---------------- */
+
+export type SimulacionPago = {
+  /** Parte del pago que cubre mora, en soles. */
+  aMora: number;
+  /** Parte que baja el saldo de la cuota, en soles. */
+  aCuota: number;
+  moraRestante: number;
+  saldoRestante: number;
+  /** Con este pago la cuota queda en cero. */
+  cancela: boolean;
+  /** Amortiza: paga toda la mora acumulada y además baja el saldo de una cuota ya vencida. */
+  amortiza: boolean;
+  /** Si amortiza: último día sin mora (fin de este mes). null si hoy ya es fin de mes. */
+  detenidaHasta: string | null;
+  /** Si amortiza: día en que la mora se reanuda. */
+  reanudaEl: string | null;
+  /** Falta para cubrir la mora completa y así poder amortizar (0 si ya la cubre). */
+  faltaParaAmortizar: number;
+};
+
+/**
+ * Qué provocaría un pago de `monto` soles hoy sobre una cuota con `saldo`, `mora` y `diasAtraso`.
+ * Usa las mismas reglas que `calcularDeuda`, para mostrarlas antes de cobrar.
+ */
+export function simularPago(
+  deuda: { saldo: number; mora: number; diasAtraso: number },
+  monto: number,
+  hoy: string,
+): SimulacionPago {
+  const montoC = Math.max(0, aCentimos(monto));
+  const moraC = aCentimos(deuda.mora);
+  const saldoC = aCentimos(deuda.saldo);
+  const aMoraC = Math.min(montoC, moraC);
+  const aCuotaC = Math.min(montoC - aMoraC, saldoC);
+  const moraRestC = moraC - aMoraC;
+  const saldoRestC = saldoC - aCuotaC;
+  const amortiza = deuda.diasAtraso > 0 && moraRestC === 0 && aCuotaC > 0 && saldoRestC > 0;
+  const fin = finDeMes(hoy);
+  const frena = amortiza && hoy < fin;
+  return {
+    aMora: aSoles(aMoraC),
+    aCuota: aSoles(aCuotaC),
+    moraRestante: aSoles(moraRestC),
+    saldoRestante: aSoles(saldoRestC),
+    cancela: moraRestC === 0 && saldoRestC === 0,
+    amortiza,
+    detenidaHasta: frena ? fin : null,
+    reanudaEl: frena ? sumarDias(fin, 1) : null,
+    faltaParaAmortizar: deuda.diasAtraso > 0 ? aSoles(Math.max(0, moraC - montoC)) : 0,
+  };
+}

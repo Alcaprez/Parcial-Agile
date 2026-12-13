@@ -1,7 +1,7 @@
 // Pruebas de las reglas de cobranza (mora y colores). Ejecutar con: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calcularDeuda, colorCuota } from "../src/lib/mora.ts";
+import { calcularDeuda, colorCuota, colorPrestamo, finDeMes, inicioMesSiguiente, simularPago } from "../src/lib/mora.ts";
 
 const pago = (fecha: string, monto: number) => ({ fecha, monto });
 
@@ -71,6 +71,100 @@ test("colores: rojo moroso, amarillo hoy, verde esta semana, negro pagada", () =
   assert.equal(colorCuota("2026-12-21", false, lunes), "ninguno");
 });
 
+test("colores: la semana va de lunes a domingo (cada día de la semana)", () => {
+  // Semana del lunes 2026-12-07 al domingo 2026-12-13.
+  const dias = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"];
+  dias.forEach((hoy, i) => {
+    // Un día de la semana ya pasado es moroso; hoy es amarillo; mañana..domingo es verde.
+    dias.forEach((venc, j) => {
+      const esperado = j < i ? "rojo" : j === i ? "amarillo" : "verde";
+      assert.equal(colorCuota(venc, false, hoy), esperado, `hoy=${hoy} vence=${venc}`);
+    });
+    assert.equal(colorCuota("2026-12-14", false, hoy), i === 6 ? "ninguno" : "ninguno");
+    assert.equal(colorCuota("2026-12-06", false, hoy), "rojo", "el domingo anterior ya es moroso");
+  });
+});
+
+test("colores: en domingo no hay verde (solo hoy amarillo y mañana ya es otra semana)", () => {
+  assert.equal(colorCuota("2026-12-13", false, "2026-12-13"), "amarillo");
+  assert.equal(colorCuota("2026-12-14", false, "2026-12-13"), "ninguno");
+});
+
+test("colores: la semana cruza el cambio de mes y de año", () => {
+  // Jueves 2026-12-31: la semana termina el domingo 2027-01-03.
+  assert.equal(colorCuota("2027-01-01", false, "2026-12-31"), "verde");
+  assert.equal(colorCuota("2027-01-03", false, "2026-12-31"), "verde");
+  assert.equal(colorCuota("2027-01-04", false, "2026-12-31"), "ninguno");
+  assert.equal(colorCuota("2026-12-30", false, "2026-12-31"), "rojo");
+});
+
+test("colores: pagada es negro sin importar la fecha (vencida, de hoy, de la semana o futura)", () => {
+  for (const venc of ["2026-11-01", "2026-12-12", "2026-12-13", "2027-02-01"]) {
+    assert.equal(colorCuota(venc, true, "2026-12-12"), "negro", venc);
+  }
+});
+
+test("colores: una cuota vencida pagada por completo con mora queda en negro (calcularDeuda.pagada)", () => {
+  // Cuota 100 vencida el 2026-12-01; el 2026-12-05 se paga mora (4) + cuota (100).
+  const d = calcularDeuda("2026-12-01", 100, [{ fecha: "2026-12-05", monto: 104 }], "2026-12-12");
+  assert.equal(d.pagada, true);
+  assert.equal(colorCuota("2026-12-01", d.pagada, "2026-12-12"), "negro");
+});
+
+test("colores: pago parcial de una cuota vencida sigue en rojo", () => {
+  const d = calcularDeuda("2026-12-01", 100, [{ fecha: "2026-12-05", monto: 50 }], "2026-12-12");
+  assert.equal(d.pagada, false);
+  assert.equal(colorCuota("2026-12-01", d.pagada, "2026-12-12"), "rojo");
+});
+
+test("fin de mes y mes siguiente", () => {
+  assert.equal(finDeMes("2026-12-12"), "2026-12-31");
+  assert.equal(finDeMes("2028-02-10"), "2028-02-29");
+  assert.equal(inicioMesSiguiente("2026-12-12"), "2027-01-01");
+});
+
+test("color del préstamo: usa la cuota pendiente más antigua", () => {
+  const hoy = "2026-12-12"; // sábado
+  assert.equal(colorPrestamo("2026-12-01", false, hoy), "rojo");
+  assert.equal(colorPrestamo("2026-12-12", false, hoy), "amarillo");
+  assert.equal(colorPrestamo("2026-12-13", false, hoy), "verde");
+  assert.equal(colorPrestamo("2026-12-20", false, hoy), "ninguno");
+  assert.equal(colorPrestamo(null, true, hoy), "negro");
+});
+
+test("color del préstamo: pagó la cuota del mes y la próxima es del mes siguiente => negro", () => {
+  assert.equal(colorPrestamo("2027-01-20", true, "2026-12-12"), "negro");
+  // Si la próxima ya está vencida sigue rojo aunque haya pagado otra
+  assert.equal(colorPrestamo("2026-12-05", true, "2026-12-12"), "rojo");
+  // Sin pago este mes y cuota lejana: sin color
+  assert.equal(colorPrestamo("2027-01-20", false, "2026-12-12"), "ninguno");
+});
+
+test("simularPago coincide con calcularDeuda: amortiza y detiene la mora", () => {
+  const hoy = "2026-12-10";
+  const antes = calcularDeuda("2026-12-01", 100, [], hoy); // mora 9
+  const sim = simularPago({ saldo: antes.saldo, mora: antes.mora, diasAtraso: antes.diasAtraso }, 29, hoy);
+  assert.equal(sim.amortiza, true);
+  assert.equal(sim.moraRestante, 0);
+  assert.equal(sim.saldoRestante, 80);
+  assert.equal(sim.detenidaHasta, "2026-12-31");
+  assert.equal(sim.reanudaEl, "2027-01-01");
+  const despues = calcularDeuda("2026-12-01", 100, [{ fecha: hoy, monto: 29 }], "2026-12-20");
+  assert.equal(despues.moraDetenida, true);
+  assert.equal(despues.mora, 0);
+});
+
+test("simularPago: pagar solo la mora o menos no detiene la mora", () => {
+  const hoy = "2026-12-10";
+  const s1 = simularPago({ saldo: 100, mora: 9, diasAtraso: 9 }, 9, hoy);
+  assert.equal(s1.amortiza, false);
+  const s2 = simularPago({ saldo: 100, mora: 9, diasAtraso: 9 }, 5, hoy);
+  assert.equal(s2.amortiza, false);
+  assert.equal(s2.faltaParaAmortizar, 4);
+  const s3 = simularPago({ saldo: 100, mora: 9, diasAtraso: 9 }, 109, hoy);
+  assert.equal(s3.cancela, true);
+  assert.equal(s3.amortiza, false);
+});
 test("mora: 1 % exacto sobre el total de días (cuota chica de S/ 3.69)", () => {
   assert.equal(calcularDeuda("2026-12-04", 3.69, [], "2026-12-14").mora, 0.37);
   assert.equal(calcularDeuda("2026-12-04", 3.69, [], "2027-01-03").mora, 1.11);

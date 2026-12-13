@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { query } from "@/lib/db";
+import { ESTADO_CLIENTE_SQL } from "@/lib/clientes";
 import { usuarioActual } from "@/lib/session";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import ContactoForm from "./ContactoForm";
@@ -53,7 +54,7 @@ export default async function ClienteDetalle({
   let c: Cliente | undefined;
   try {
     const rows = await query<Cliente>(
-      `SELECT c.*, a.nombre AS agencia
+      `SELECT c.*, a.nombre AS agencia, ${ESTADO_CLIENTE_SQL} AS estado
          FROM clientes c JOIN agencias a ON a.id = c.agencia_id
         WHERE c.id = $1`,
       [id],
