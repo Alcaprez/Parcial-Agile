@@ -7,6 +7,16 @@
 /** Mora diaria sobre el saldo atrasado de la cuota (1 % por día). */
 export const TASA_MORA_DIARIA = 0.01;
 
+/**
+ * Para detener la mora, el pago debe bajar el saldo de la cuota al menos este porcentaje del saldo
+ * que tenía justo antes de pagar (además de cubrir toda la mora acumulada).
+ */
+export const MINIMO_AMORTIZACION_PCT = 25;
+
+/** ¿`aCuota` céntimos son suficientes para amortizar un saldo de `saldoAntes` céntimos? */
+const alcanzaMinimo = (aCuota: number, saldoAntes: number) =>
+  aCuota > 0 && aCuota * 100 >= saldoAntes * MINIMO_AMORTIZACION_PCT;
+
 export type PagoCuota = { fecha: string; monto: number };
 
 export type DeudaCuota = {
@@ -54,12 +64,12 @@ const mismoMes = (a: string, b: string) => a.slice(0, 7) === b.slice(0, 7);
  * - Desde el día siguiente al vencimiento y por cada día de atraso se suma 1 % del saldo
  *   pendiente de la cuota (mora simple, sin interés sobre la mora).
  * - Todo pago se aplica primero a la mora acumulada y luego al saldo de la cuota.
- * - Amortizar = pagar, después del vencimiento, TODA la mora acumulada y además parte del saldo
- *   de la cuota. Si se amortiza, la mora deja de cobrarse desde el día siguiente al pago y hasta
+ * - Amortizar = pagar, después del vencimiento, TODA la mora acumulada y además al menos el 25 % del
+ *   saldo que tenía la cuota justo antes de ese pago (cada pago se evalúa por separado). Si se amortiza, la mora deja de cobrarse desde el día siguiente al pago y hasta
  *   el último día de ese mes. El día 1 del mes siguiente la mora se vuelve a aplicar sobre el
  *   saldo que quede.
- * - Pagar solo la mora (o una parte de ella) NO es amortizar: la mora sigue corriendo. Así un pago
- *   simbólico (p. ej. S/ 0.01) no puede congelar la mora de todo el mes.
+ * - Pagar solo la mora, una parte de ella o menos del 25 % del saldo NO es amortizar: la mora sigue
+ *   corriendo. Así un pago simbólico (p. ej. S/ 1) no puede congelar la mora de todo el mes.
  * - Un pago hecho en la fecha de vencimiento o antes no detiene nada (todavía no hay mora).
  */
 export function calcularDeuda(
@@ -82,8 +92,12 @@ export function calcularDeuda(
   let diasMora = 0;
   let i = 0;
 
-  /** Aplica un pago (primero a la mora, luego al saldo). Devuelve cuánto bajó el saldo de la cuota. */
+  /**
+   * Aplica un pago (primero a la mora, luego al saldo). Devuelve cuánto bajó el saldo si el pago
+   * cuenta como amortización (cubrió la mora y el mínimo del saldo); si no, 0.
+   */
   const aplicar = (c: number): number => {
+    const saldoAntes = saldo;
     pagado += c;
     const debida = moraCentimos();
     const aMora = Math.min(c, debida);
@@ -91,7 +105,7 @@ export function calcularDeuda(
     moraExacta = aMora === debida ? 0 : moraExacta - aMora * 100;
     const aSaldo = Math.min(c - aMora, saldo);
     saldo -= aSaldo;
-    return aSaldo;
+    return alcanzaMinimo(aSaldo, saldoAntes) && moraCentimos() === 0 ? aSaldo : 0;
   };
 
   // Pagos hechos hasta el día del vencimiento (inclusive): solo reducen el saldo.
@@ -227,13 +241,13 @@ export type SimulacionPago = {
   saldoRestante: number;
   /** Con este pago la cuota queda en cero. */
   cancela: boolean;
-  /** Amortiza: paga toda la mora acumulada y además baja el saldo de una cuota ya vencida. */
+  /** Amortiza: paga toda la mora acumulada y además al menos el 25 % del saldo de una cuota ya vencida. */
   amortiza: boolean;
   /** Si amortiza: último día sin mora (fin de este mes). null si hoy ya es fin de mes. */
   detenidaHasta: string | null;
   /** Si amortiza: día en que la mora se reanuda. */
   reanudaEl: string | null;
-  /** Falta para cubrir la mora completa y así poder amortizar (0 si ya la cubre). */
+  /** Cuánto más hay que pagar para amortizar: la mora completa más el 25 % del saldo (0 si ya alcanza). */
   faltaParaAmortizar: number;
 };
 
@@ -253,7 +267,8 @@ export function simularPago(
   const aCuotaC = Math.min(montoC - aMoraC, saldoC);
   const moraRestC = moraC - aMoraC;
   const saldoRestC = saldoC - aCuotaC;
-  const amortiza = deuda.diasAtraso > 0 && moraRestC === 0 && aCuotaC > 0 && saldoRestC > 0;
+  const amortiza =
+    deuda.diasAtraso > 0 && moraRestC === 0 && saldoRestC > 0 && alcanzaMinimo(aCuotaC, saldoC);
   const fin = finDeMes(hoy);
   const frena = amortiza && hoy < fin;
   return {
@@ -265,6 +280,6 @@ export function simularPago(
     amortiza,
     detenidaHasta: frena ? fin : null,
     reanudaEl: frena ? sumarDias(fin, 1) : null,
-    faltaParaAmortizar: deuda.diasAtraso > 0 ? aSoles(Math.max(0, moraC - montoC)) : 0,
+    faltaParaAmortizar: deuda.diasAtraso > 0 ? aSoles(Math.max(0, moraC + Math.ceil((saldoC * MINIMO_AMORTIZACION_PCT) / 100) - montoC)) : 0,
   };
 }
