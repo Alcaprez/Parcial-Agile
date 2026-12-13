@@ -1,32 +1,35 @@
-# ALGARROBO — Parcial Agile
+# ALGARROBO — Gestión de préstamos
 
-Sistema web de gestión de préstamos multi agencia (Next.js + PostgreSQL).
+Sistema web para 4 agencias (Trujillo, Chiclayo, Piura, Tumbes). Next.js 16, React 19, TypeScript, PostgreSQL (`pg`), JWT en cookie httpOnly. Desplegado en Vercel con base de datos en Neon.
 
-## Alcance de esta entrega
-- Login por usuario y contraseña (sesión JWT en cookie httpOnly, 8 h).
-- HU01 Registrar cliente (persona natural y empresa).
-- HU03 Listar clientes.
-- HU06 Listar solicitudes pendientes y revisar su información.
+## Funcionalidad principal
+- Registro de clientes (validación RENIEC / SUNAT), solicitudes y aprobación.
+- Cronograma francés con tasa del 3 % mensual.
+- Vista inicial por sucursal: préstamos del mes en curso más los morosos. Pagados, judiciales y de otras sucursales solo al buscar.
+- Colores: rojo (moroso), amarillo (vence hoy), verde (vence esta semana), negro (pagado).
+- Mora de 1 % diario simple sobre el saldo atrasado. Pagar toda la mora y parte del saldo la detiene hasta fin de mes.
+- Pagos en efectivo, Yape (QR de monto fijo con Flow) y transferencia, con comprobante.
 
-## Variables de entorno
-Ver `.env.example`. Obligatorias: `DATABASE_URL`, `JWT_SECRET`.
-Opcionales: `SEED_PASSWORD` (contraseña inicial de los usuarios semilla) y `SEED_DEMO=true` (carga datos de ejemplo).
-
-## Base de datos
-Las tablas y los usuarios iniciales se crean solos en la primera petición (idempotente).
-Contraseña inicial de todos los usuarios: `SEED_PASSWORD`, por defecto `Parcial2026!` (cambiarla en producción).
-
-| Usuario | Rol | Agencia |
-|---|---|---|
-| `dueno` | Dueño | Todas |
-| `admin.trujillo`, `admin.chiclayo`, `admin.piura`, `admin.tumbes` | Administrador | La suya |
-| `agente.trujillo`, `agente.chiclayo`, `agente.piura`, `agente.tumbes` | Agente | La suya |
-
-Con `SEED_DEMO=true` se cargan 4 clientes y 5 solicitudes pendientes de ejemplo (solo si no hay clientes).
+## Roles
+`dueno` (ve todo), `administrador` (aprueba solicitudes de su sucursal) y `agente` (registra clientes y cobra).
+Los usuarios iniciales se definen en `src/lib/db.ts` (`sembrarUsuarios`). Cambiar sus contraseñas antes de un uso real.
 
 ## Desarrollo
 ```
 npm install
-cp .env.example .env.local
+cp .env.example .env.local   # completar los valores
 npm run dev
 ```
+Las tablas y los usuarios iniciales se crean solos en la primera petición.
+
+## Verificación
+```
+npx tsc --noEmit
+npm test
+npm run build
+```
+
+## Webhooks
+Solo funcionan en la URL pública, no en `localhost`.
+- `/api/webhooks/flow`: confirmación de pagos de Flow.
+- `/api/webhooks/pagos?origen=gmail|notipagos`: conciliación de transferencias.
