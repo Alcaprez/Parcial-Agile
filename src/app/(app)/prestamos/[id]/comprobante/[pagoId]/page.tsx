@@ -83,7 +83,13 @@ export default async function ComprobantePage({
         f.fecha_pago,
       );
       saldoDespues = d.deuda;
-      cuotaCancelada = d.pagada;
+      // Si la cuota figura pagada y este fue su último pago, está cancelada aunque se haya
+      // cobrado con la regla de redondeo anterior.
+      const cierre = await query(
+        "SELECT 1 FROM cuotas WHERE id = $1 AND estado = 'Pagada' AND NOT EXISTS (SELECT 1 FROM pagos WHERE cuota_id = $1 AND id > $2)",
+        [f.cuota_id, f.id],
+      );
+      cuotaCancelada = d.pagada || cierre.length > 0;
     }
   } catch (err) {
     console.error("comprobante:", err);

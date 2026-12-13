@@ -63,9 +63,9 @@ export function parseConsulta(
 }
 
 /**
- * Una fila = un préstamo, representado por su "cuota corriente": la cuota más antigua que sigue
- * pendiente o que se pagó hoy. Esa cuota es la que se cobra y la que da el color de la fila, así
- * que al registrar el pago la misma fila pasa a negro durante el resto del día.
+ * Una fila = un préstamo, representado por su "cuota corriente": la vencida más antigua sin pagar;
+ * si no debe nada atrasado, la que se pagó hoy o la siguiente pendiente. Así la fila sigue en rojo
+ * mientras quede algo vencido y pasa a negro, el resto del día, cuando se pone al día.
  */
 export type FilaPrestamo = {
   solicitudId: number;
@@ -186,7 +186,8 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
     // Vista inicial: solo préstamos de la sucursal que siguen debiendo algo. Quedan fuera los
     // judiciales y los que ya están pagados por completo.
     where.push("s.judicial_en IS NULL");
-    where.push("NOT pr.pagado");
+    // Un préstamo cancelado hoy sigue a la vista (en negro) hasta que termine el día.
+    where.push("(NOT pr.pagado OR cu.pagada_en IS NOT DISTINCT FROM h.hoy)");
     // Y de esos, los que tocan ahora: cuota corriente vencida (moroso) o que vence dentro del mes.
     // La cuota cobrada hoy también sigue a la vista, en negro, hasta que termine el día.
     where.push(`(
@@ -240,7 +241,9 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
          SELECT y.id, y.numero, y.vencimiento, y.total, y.estado, y.pagada_en
            FROM cuotas y
           WHERE y.solicitud_id = s.id
-          ORDER BY (y.estado = 'Pagada' AND (y.pagada_en IS DISTINCT FROM h.hoy)),
+          -- Primero lo vencido sin pagar: mientras deba algo atrasado la fila sigue en rojo.
+          ORDER BY (y.estado <> 'Pagada' AND y.vencimiento < h.hoy) DESC,
+                   (y.estado = 'Pagada' AND (y.pagada_en IS DISTINCT FROM h.hoy)),
                    CASE WHEN y.estado = 'Pagada' AND (y.pagada_en IS DISTINCT FROM h.hoy)
                         THEN -y.numero ELSE y.numero END
           LIMIT 1

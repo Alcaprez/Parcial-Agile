@@ -47,12 +47,19 @@ export async function POST(req: NextRequest) {
       if (!it) return { registrado: false as const, motivo: "Intención no encontrada" };
       if (it.estado === "PAGADA") return { registrado: true as const, motivo: "Ya estaba registrada" };
 
-      // El monto que cobró Flow debe ser exactamente el de la intención.
+      // El monto de la orden debe ser exactamente el de la intención.
       const cobradoC = Math.round(Number(estado.amount) * 100);
       const esperadoC = Math.round(Number(it.monto) * 100);
       if (!Number.isFinite(cobradoC) || cobradoC !== esperadoC) {
         console.error("[webhook flow] monto no coincide", { cobradoC, esperadoC, intencionId });
         return { registrado: false as const, motivo: "El monto cobrado no coincide con la intención" };
+      }
+
+      // Si Flow informa cuánto pagó realmente el cliente, no se acepta menos de lo pedido.
+      const pagadoFlow = estado.paymentData?.amount;
+      if (pagadoFlow != null && !(Math.round(Number(pagadoFlow) * 100) >= esperadoC)) {
+        console.error("[webhook flow] pagó menos de lo pedido", { pagadoFlow, esperadoC, intencionId });
+        return { registrado: false as const, motivo: "El monto pagado es menor que el de la intención" };
       }
 
       const us = await q<{ id: number; rol: UsuarioTx["rol"]; agencia_id: number | null }>(
