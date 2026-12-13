@@ -157,14 +157,18 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
 
   switch (c.estado) {
     case "inicial":
-      // Préstamos que siguen debiendo algo (no judiciales, no cancelados) y que tocan ahora:
-      // moroso o con cuota que vence este mes, o que vence esta semana aunque sea del mes siguiente,
-      // o que ya pagó una cuota este mes (queda en negro hasta fin de mes).
-      where.push("s.judicial_en IS NULL AND NOT pr.pagado");
+      // No judiciales. Entran los que siguen debiendo algo y tocan ahora: moroso, con cuota que
+      // vence este mes o esta semana (aunque sea del mes siguiente), o que ya pagó una cuota este
+      // mes (en negro hasta fin de mes). También los cancelados este mes: se quedan en negro hasta
+      // fin de mes y luego solo se ven en "Pagados" o buscándolos.
+      where.push("s.judicial_en IS NULL");
       where.push(`(
-        pe.vencimiento::date < (date_trunc('month', h.hoy) + interval '1 month')::date
-        OR pe.vencimiento::date <= date_trunc('week', h.hoy)::date + 6
-        OR pm.id IS NOT NULL
+        (NOT pr.pagado AND (
+          pe.vencimiento::date < (date_trunc('month', h.hoy) + interval '1 month')::date
+          OR pe.vencimiento::date <= date_trunc('week', h.hoy)::date + 6
+          OR pm.id IS NOT NULL
+        ))
+        OR (pr.pagado AND pu.pagada_en::date >= date_trunc('month', h.hoy)::date)
       )`);
       break;
     case "pagados":

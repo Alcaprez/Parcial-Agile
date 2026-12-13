@@ -47,14 +47,14 @@ test("mora: un abono antes del vencimiento no detiene la mora", () => {
   assert.equal(d.mora, 4); // 5 días × 0.80
 });
 
-test("datos reales SOL-0007: abono de S/ 30 el 08-dic deja deuda de S/ 358.74", () => {
+test("datos reales SOL-0007: abono de S/ 30 el 08-dic deja deuda de S/ 358.76", () => {
   const d = calcularDeuda("2026-12-01", 363.33, [pago("2026-12-08", 30)], "2026-12-12");
-  assert.equal(d.deuda, 358.74);
+  assert.equal(d.deuda, 358.76);
   assert.equal(d.moraDetenida, true);
 });
 
-test("datos reales SOL-0001: 20 días de atraso → mora S/ 29.00 y cuota cancelada", () => {
-  const d = calcularDeuda("2026-11-19", 145.42, [pago("2026-12-09", 174.42)], "2026-12-09");
+test("datos reales SOL-0001: 20 días de atraso → mora S/ 29.08 y cuota cancelada", () => {
+  const d = calcularDeuda("2026-11-19", 145.42, [pago("2026-12-09", 174.5)], "2026-12-09");
   assert.equal(d.pagada, true);
   assert.equal(d.diasMora, 20);
 });
@@ -164,4 +164,20 @@ test("simularPago: pagar solo la mora o menos no detiene la mora", () => {
   const s3 = simularPago({ saldo: 100, mora: 9, diasAtraso: 9 }, 109, hoy);
   assert.equal(s3.cancela, true);
   assert.equal(s3.amortiza, false);
+});
+test("mora: 1 % exacto sobre el total de días (cuota chica de S/ 3.69)", () => {
+  assert.equal(calcularDeuda("2026-12-04", 3.69, [], "2026-12-14").mora, 0.37);
+  assert.equal(calcularDeuda("2026-12-04", 3.69, [], "2027-01-03").mora, 1.11);
+  const d = calcularDeuda("2026-12-04", 3.69, [pago("2026-12-14", 2)], "2026-12-15");
+  assert.equal(d.saldo, 2.06);
+  assert.equal(d.deuda, 2.06);
+});
+
+test("mora: pagar exactamente la deuda mostrada cancela la cuota", () => {
+  for (const total of [0.1, 0.49, 3.69, 17.68, 145.42]) {
+    for (const hoy of ["2026-12-02", "2026-12-06", "2026-12-18", "2027-02-10"]) {
+      const { deuda } = calcularDeuda("2026-12-01", total, [], hoy);
+      assert.equal(calcularDeuda("2026-12-01", total, [pago(hoy, deuda)], hoy).pagada, true, total + " " + hoy);
+    }
+  }
 });

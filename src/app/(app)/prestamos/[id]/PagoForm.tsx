@@ -21,6 +21,7 @@ interface IntencionActiva {
   medio: "yape" | "transferencia";
   montoMostrar: string;
   qrDataUrl: string | null;
+  flowUrl: string | null;
   claveIdempotencia: string;
   cuentaBanco: string;
 }
@@ -58,6 +59,8 @@ export default function PagoForm({
   const [intencion, setIntencion] = useState<IntencionActiva | null>(null);
   const [estadoDigital, setEstadoDigital] = useState<"PENDIENTE" | "PAGADA" | "EXPIRADA">("PENDIENTE");
   const [mostrarManual, setMostrarManual] = useState(false);
+  // El cajero declara que vio el dinero en la cuenta antes de confirmar a mano.
+  const [montoVerificado, setMontoVerificado] = useState(false);
   const [copiado, setCopiado] = useState<"monto" | "cuenta" | null>(null);
 
   const [pending, start] = useTransition();
@@ -168,12 +171,14 @@ export default function PagoForm({
       setReferencia("");
       setErrores({});
       setMostrarManual(false);
+      setMontoVerificado(false);
       setEstadoDigital("PENDIENTE");
       setIntencion({
         intencionId: res.intencionId,
         medio: medio as "yape" | "transferencia",
         montoMostrar: res.montoMostrar,
         qrDataUrl: res.qrDataUrl,
+        flowUrl: res.flowUrl,
         claveIdempotencia: res.claveIdempotencia,
         cuentaBanco: res.cuentaBanco,
       });
@@ -192,7 +197,7 @@ export default function PagoForm({
   }
 
   function confirmarManualDigital() {
-    if (!intencion) return;
+    if (!intencion || !montoVerificado) return;
     setMensaje(null);
     const errs = validarPago(
       { monto: intencion.montoMostrar, medio: intencion.medio, referencia },
@@ -445,6 +450,24 @@ export default function PagoForm({
               </div>
             )}
 
+            {intencion.medio === "yape" && intencion.flowUrl && (
+              <div style={{ textAlign: "center", marginBottom: 14 }}>
+                <a
+                  className="btn"
+                  href={intencion.flowUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ display: "inline-block" }}
+                >
+                  Abrir QR de pago (monto fijo)
+                </a>
+                <p className="ayuda" style={{ marginTop: 6 }}>
+                  Se abre el QR de Yape con <strong>S/ {intencion.montoMostrar}</strong> ya cargado. El cliente solo
+                  escanea y confirma.
+                </p>
+              </div>
+            )}
+
             {intencion.medio === "transferencia" && (
               <div
                 style={{
@@ -473,7 +496,9 @@ export default function PagoForm({
             {estadoDigital === "PENDIENTE" && (
               <div className="aviso warn" role="status" style={{ marginBottom: 12 }}>
                 {intencion.medio === "yape"
-                  ? "Esperando confirmación automática de Yape… Esta pantalla abrirá el comprobante al recibir el abono."
+                  ? intencion.flowUrl
+                    ? "Esperando el pago… Esta pantalla abrirá el comprobante apenas Flow confirme el abono."
+                    : "Verifique el abono en Yape y confirme con el N.º de operación."
                   : "Esperando confirmación automática del abono bancario…"}
               </div>
             )}
@@ -520,12 +545,24 @@ export default function PagoForm({
                     autoComplete="off"
                   />
                   {errores.referencia && <span className="error">{errores.referencia}</span>}
+                  <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={montoVerificado}
+                      onChange={(e) => setMontoVerificado(e.target.checked)}
+                      style={{ width: "auto", marginTop: 3 }}
+                    />
+                    <span>
+                      Verifiqué en {intencion.medio === "yape" ? "Yape" : "la cuenta"} que llegaron exactamente{" "}
+                      <strong>S/ {intencion.montoMostrar}</strong>
+                    </span>
+                  </label>
                   <button
                     type="button"
                     className="btn"
                     style={{ marginTop: 8 }}
                     onClick={confirmarManualDigital}
-                    disabled={pending}
+                    disabled={pending || !montoVerificado}
                   >
                     {pending ? "Registrando…" : "Confirmar pago manualmente"}
                   </button>

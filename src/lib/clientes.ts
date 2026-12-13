@@ -8,7 +8,7 @@ export type ClienteFila = {
   documento: string;
   telefono: string;
   agencia: string;
-  estado: "Activo" | "Moroso" | "Extrajudicial";
+  estado: "En Orden" | "Moroso" | "Extrajudicial";
 };
 
 const NOMBRE_SQL = `CASE WHEN c.tipo = 'persona'

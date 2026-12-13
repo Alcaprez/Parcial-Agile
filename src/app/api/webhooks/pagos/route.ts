@@ -71,14 +71,14 @@ function verificarYNormalizar(
     req.headers.get("x-hub-signature-256") ??
     "";
 
-  if (secretoNotipagos) {
-    const esperadaHex = crypto
-      .createHmac("sha256", secretoNotipagos)
-      .update(rawBody)
-      .digest("hex");
-    const firmaLimpia = firmaRecibida.replace(/^sha256=/i, "");
-    if (!compararSeguro(firmaLimpia, esperadaHex)) return null;
-  }
+  // Sin secreto configurado se rechaza todo (antes se aceptaba cualquier POST sin firma).
+  if (!secretoNotipagos) return null;
+  const esperadaHex = crypto
+    .createHmac("sha256", secretoNotipagos)
+    .update(rawBody)
+    .digest("hex");
+  const firmaLimpia = firmaRecibida.replace(/^sha256=/i, "");
+  if (!compararSeguro(firmaLimpia, esperadaHex)) return null;
 
   const data = JSON.parse(rawBody) as Record<string, unknown>;
   const montoCentimos = parsearMontoACentimos(data.monto ?? data.amount ?? data.valor);

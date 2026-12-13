@@ -74,7 +74,10 @@ export function calcularDeuda(
     .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
 
   let saldo = aCentimos(total);
-  let mora = 0;
+  // La mora se acumula exacta, en centésimas de céntimo (1 % de N céntimos = N centésimas), y se
+  // redondea una sola vez sobre el total: así 10 días sobre S/ 3.69 son S/ 0.37 y no S/ 0.40.
+  let moraExacta = 0;
+  const moraCentimos = () => Math.round(moraExacta / 100);
   let pagado = 0;
   let diasMora = 0;
   let i = 0;
@@ -82,8 +85,10 @@ export function calcularDeuda(
   /** Aplica un pago (primero a la mora, luego al saldo). Devuelve cuánto bajó el saldo de la cuota. */
   const aplicar = (c: number): number => {
     pagado += c;
-    const aMora = Math.min(c, mora);
-    mora -= aMora;
+    const debida = moraCentimos();
+    const aMora = Math.min(c, debida);
+    // Si se cubre toda la mora, la fracción que dejó el redondeo también queda saldada.
+    moraExacta = aMora === debida ? 0 : moraExacta - aMora * 100;
     const aSaldo = Math.min(c - aMora, saldo);
     saldo -= aSaldo;
     return aSaldo;
@@ -100,7 +105,7 @@ export function calcularDeuda(
   for (let n = 1; n <= atraso; n++) {
     const dia = sumarDias(vencimiento, n);
     if (!moraDetenidaEl(dia) && saldo > 0) {
-      mora += Math.max(1, Math.round(saldo / 100));
+      moraExacta += saldo;
       diasMora++;
     }
     while (i < ordenados.length && ordenados[i].fecha === dia) {
@@ -108,6 +113,7 @@ export function calcularDeuda(
     }
   }
 
+  const mora = moraCentimos();
   const pagada = saldo === 0 && mora === 0;
   const manana = sumarDias(hoy, 1);
   const moraDetenida = !pagada && atraso > 0 && moraDetenidaEl(manana) && mismoMes(hoy, manana);
