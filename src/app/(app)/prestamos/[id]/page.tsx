@@ -6,6 +6,7 @@ import { usuarioActual } from "@/lib/session";
 import { obtenerPrestamo, puedeCobrar, type PrestamoDetalle } from "@/lib/prestamos";
 import { ETIQUETA_COLOR, claseFila, fechaCorta } from "@/lib/etiquetasCobranza";
 import { ETIQUETA_MEDIO } from "@/lib/pagoValidacion";
+import { finDeMes, inicioMesSiguiente } from "@/lib/mora";
 import PagoForm from "./PagoForm";
 import JudicialBtn from "./JudicialBtn";
 
@@ -115,6 +116,8 @@ export default async function PrestamoDetalleHtml({
           mora={aPagar.deuda.mora}
           deuda={aPagar.deuda.deuda}
           moraDetenida={aPagar.deuda.moraDetenida}
+          diasAtraso={aPagar.deuda.diasAtraso}
+          hoy={p.hoy}
         />
       )}
 
@@ -150,7 +153,7 @@ export default async function PrestamoDetalleHtml({
                 <td>
                   <strong>{ETIQUETA_COLOR[c.color]}</strong>
                   {c.color === "rojo" && <small>{c.deuda.diasAtraso} días de atraso</small>}
-                  {c.deuda.moraDetenida && !c.pagada && <small>Mora detenida este mes</small>}
+                  {c.deuda.moraDetenida && !c.pagada && <small>Mora detenida hasta el {fechaCorta(finDeMes(p.hoy))}; se reanuda el {fechaCorta(inicioMesSiguiente(p.hoy))}</small>}
                   {c.pagada && c.pagadaEn && <small>el {fechaCorta(c.pagadaEn)}</small>}
                 </td>
                 <td>
