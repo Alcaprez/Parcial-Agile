@@ -24,6 +24,14 @@ export async function registrarPago(
   if (!user) redirect("/login");
   if (!CLAVE_RE.test(String(clave))) return { ok: false, mensaje: "Solicitud no válida. Recargue la página." };
 
+  // Una transferencia la confirma el aviso del banco. A mano solo la aprueba el administrador.
+  if (String(entrada?.medio) === "transferencia" && user.rol !== "administrador") {
+    return {
+      ok: false,
+      mensaje: "Las transferencias se confirman solas al llegar el aviso del banco. Si no llega, pida al administrador que la apruebe.",
+    };
+  }
+
   // Se valida en el servidor: no basta con que el formulario lo exija.
   if (String(entrada?.medio) !== "efectivo") {
     const error = errorMontoRecibido(String(entrada?.montoRecibido ?? ""), String(entrada?.monto ?? ""));
@@ -160,7 +168,8 @@ export async function crearIntencionPago(datos: {
   const filas = await query<{ id: number }>(
     `INSERT INTO intenciones_pago
        (cuota_id, solicitud_id, agencia_id, creado_por, medio, monto, clave_idempotencia, expira_en)
-     VALUES ($1, $2, $3, $4, $5, $6::numeric(12,2), $7, now() + interval '15 minutes')
+     VALUES ($1, $2, $3, $4, $5, $6::numeric(12,2), $7,
+             now() + CASE WHEN $5::text = 'transferencia' THEN interval '30 minutes' ELSE interval '15 minutes' END)
      RETURNING id`,
     [
       datos.cuotaId,

@@ -36,6 +36,7 @@ export default function PagoForm({
   moraDetenida,
   diasAtraso,
   hoy,
+  apruebaTransferencia,
 }: {
   cuotaId: number;
   numero: number;
@@ -45,6 +46,8 @@ export default function PagoForm({
   moraDetenida: boolean;
   diasAtraso: number;
   hoy: string;
+  /** Solo el administrador puede aprobar a mano una transferencia (respaldo si no llega el aviso). */
+  apruebaTransferencia: boolean;
 }) {
   const router = useRouter();
   const [monto, setMonto] = useState(deuda.toFixed(2));
@@ -518,7 +521,13 @@ export default function PagoForm({
               </div>
             )}
 
-            {/* Respaldo manual por si el correo o notificación tarda durante la demo */}
+            {/* Respaldo manual. Las transferencias solo las aprueba a mano el administrador. */}
+            {intencion.medio === "transferencia" && !apruebaTransferencia ? (
+              <p className="ayuda" style={{ borderTop: "1px solid #e5e7eb", paddingTop: 10, marginTop: 10 }}>
+                La transferencia se confirma sola cuando llega el aviso del banco con el monto exacto. Si no
+                llega, el administrador de la sucursal puede aprobarla después de revisar la cuenta.
+              </p>
+            ) : (
             <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: 10, marginTop: 10 }}>
               <button
                 type="button"
@@ -577,6 +586,7 @@ export default function PagoForm({
                 </div>
               )}
             </div>
+            )}
 
             <div className="acciones" style={{ marginTop: 14 }}>
               <button
