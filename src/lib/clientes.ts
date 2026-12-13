@@ -54,32 +54,38 @@ const ORDEN = `ORDER BY c.id ASC`;
 const esc = (s: string) => s.replace(/[\\%_]/g, "\\$&");
 
 /**
- * Busca en TODAS las agencias.
+ * Busca clientes. Con `agenciaId` solo los de esa sucursal; sin él, todas
+ * (un cliente de otra ciudad puede venir a otra sucursal).
  * - Vacío: lista completa (HU03).
  * - Solo dígitos: coincidencia EXACTA por DNI o RUC.
  * - Otro texto: coincidencia parcial por nombre, apellidos o razón social,
  *   sin distinguir mayúsculas ni tildes. Cada palabra debe aparecer.
  */
-export async function buscarClientes(texto: string): Promise<ClienteFila[]> {
+export async function buscarClientes(
+  texto: string,
+  agenciaId: number | null = null,
+): Promise<ClienteFila[]> {
   const q = texto.trim().replace(/\s+/g, " ").slice(0, 100);
-
-  if (!q) return query<ClienteFila>(`${BASE} ${ORDEN}`);
+  const params: unknown[] = [];
+  const condiciones: string[] = [];
 
   if (/^\d+$/.test(q)) {
-    return query<ClienteFila>(
-      `${BASE} WHERE c.dni = $1 OR c.ruc = $1 ${ORDEN}`,
-      [q],
-    );
+    params.push(q);
+    condiciones.push(`(c.dni = $1 OR c.ruc = $1)`);
+  } else if (q) {
+    for (const palabra of q.split(" ").slice(0, 6)) {
+      params.push(esc(palabra));
+      condiciones.push(
+        `unaccent(lower(concat_ws(' ', c.nombres, c.apellidos, c.razon_social)))
+           LIKE '%' || unaccent(lower($${params.length})) || '%'`,
+      );
+    }
+  }
+  if (agenciaId !== null) {
+    params.push(agenciaId);
+    condiciones.push(`c.agencia_id = $${params.length}`);
   }
 
-  const palabras = q.split(" ").slice(0, 6);
-  const condiciones = palabras.map(
-    (_, i) =>
-      `unaccent(lower(concat_ws(' ', c.nombres, c.apellidos, c.razon_social)))
-         LIKE '%' || unaccent(lower($${i + 1})) || '%'`,
-  );
-  return query<ClienteFila>(
-    `${BASE} WHERE ${condiciones.join(" AND ")} ${ORDEN}`,
-    palabras.map(esc),
-  );
+  const where = condiciones.length ? `WHERE ${condiciones.join(" AND ")}` : "";
+  return query<ClienteFila>(`${BASE} ${where} ${ORDEN}`, params);
 }

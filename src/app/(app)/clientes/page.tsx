@@ -2,6 +2,7 @@ import Link from "next/link";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import BuscadorClientes from "@/components/BuscadorClientes";
 import { buscarClientes, type ClienteFila } from "@/lib/clientes";
+import { parseConsulta } from "@/lib/consulta";
 import { usuarioActual } from "@/lib/session";
 
 export const metadata = { title: "Clientes — ALGARROBO" };
@@ -9,17 +10,21 @@ export const metadata = { title: "Clientes — ALGARROBO" };
 export default async function ClientesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const user = await usuarioActual();
   const puedeRegistrar = user?.rol !== "administrador";
-  const { q } = await searchParams;
-  const texto = typeof q === "string" ? q : "";
-  const buscando = texto.trim().length > 0;
+  const consulta = parseConsulta(await searchParams, {
+    rol: user?.rol ?? "agente",
+    agenciaId: user?.agenciaId ?? null,
+  });
+  const texto = consulta.q;
+  const buscando = texto.length > 0;
+  const agenciaId = consulta.agencia === "mia" ? (user?.agenciaId ?? null) : null;
 
   let filas: ClienteFila[] | null;
   try {
-    filas = await buscarClientes(texto);
+    filas = await buscarClientes(texto, agenciaId);
   } catch (err) {
     console.error("buscar clientes:", err);
     filas = null;
@@ -29,7 +34,12 @@ export default async function ClientesPage({
     <>
       <h1>Clientes registrados</h1>
 
-      <BuscadorClientes valor={texto} />
+      <BuscadorClientes
+        valor={texto}
+        agencia={consulta.agencia}
+        nombreAgencia={user?.agenciaId != null ? user.agencia : null}
+        filtrado={!consulta.inicial}
+      />
 
       {filas === null ? (
         <div className="panel">
