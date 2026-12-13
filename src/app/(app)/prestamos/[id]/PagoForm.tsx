@@ -19,6 +19,7 @@ interface IntencionActiva {
   medio: "yape" | "transferencia";
   montoMostrar: string;
   qrDataUrl: string | null;
+  flowUrl: string | null;
   claveIdempotencia: string;
   cuentaBanco: string;
 }
@@ -163,6 +164,7 @@ export default function PagoForm({
         medio: medio as "yape" | "transferencia",
         montoMostrar: res.montoMostrar,
         qrDataUrl: res.qrDataUrl,
+        flowUrl: res.flowUrl,
         claveIdempotencia: res.claveIdempotencia,
         cuentaBanco: res.cuentaBanco,
       });
@@ -423,6 +425,24 @@ export default function PagoForm({
               </div>
             )}
 
+            {intencion.medio === "yape" && intencion.flowUrl && (
+              <div style={{ textAlign: "center", marginBottom: 14 }}>
+                <a
+                  className="btn"
+                  href={intencion.flowUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ display: "inline-block" }}
+                >
+                  Abrir QR de pago (monto fijo)
+                </a>
+                <p className="ayuda" style={{ marginTop: 6 }}>
+                  Se abre el QR de Yape con <strong>S/ {intencion.montoMostrar}</strong> ya cargado. El cliente solo
+                  escanea y confirma.
+                </p>
+              </div>
+            )}
+
             {intencion.medio === "transferencia" && (
               <div
                 style={{
@@ -451,7 +471,7 @@ export default function PagoForm({
             {estadoDigital === "PENDIENTE" && (
               <div className="aviso warn" role="status" style={{ marginBottom: 12 }}>
                 {intencion.medio === "yape"
-                  ? "Esperando confirmación automática de Yape… Esta pantalla abrirá el comprobante al recibir el abono."
+                  ? "Esperando el pago… Esta pantalla abrirá el comprobante apenas Flow confirme el abono."
                   : "Esperando confirmación automática del abono bancario…"}
               </div>
             )}

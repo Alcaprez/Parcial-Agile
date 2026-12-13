@@ -20,7 +20,12 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // El webhook externo no trae cookie de sesión; se valida por firma/token en su Route Handler
-  if (pathname === "/api/webhooks/pagos") {
+  // Flow: la notificación (webhook) y el retorno del pagador llegan desde fuera, sin cookie de sesión.
+  if (
+    pathname === "/api/webhooks/pagos" ||
+    pathname === "/api/webhooks/flow" ||
+    pathname === "/api/flow/retorno"
+  ) {
     return NextResponse.next();
   }
 

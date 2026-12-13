@@ -9,6 +9,7 @@ import { registrarPagoTx } from "@/lib/pagos";
 import type { ErroresPago, PagoInput } from "@/lib/pagoValidacion";
 import { calcularDeuda, type PagoCuota } from "@/lib/mora";
 import { puedeCobrar } from "@/lib/prestamos";
+import { crearOrdenFlow, flowConfigurado } from "@/lib/flow";
 
 export type PagoResultado = { ok: false; mensaje: string; errores?: ErroresPago } | undefined;
 
@@ -72,8 +73,12 @@ export async function crearIntencionPago(datos: {
   }
 
   const qrBase = process.env.YAPE_QR_BASE?.trim();
-  if (datos.medio === "yape" && !qrBase) {
-    return { ok: false as const, mensaje: "Falta configurar YAPE_QR_BASE en .env.local." };
+  const usaFlow = datos.medio === "yape" && flowConfigurado();
+  if (datos.medio === "yape" && !usaFlow && !qrBase) {
+    return {
+      ok: false as const,
+      mensaje: "Falta configurar Flow (FLOW_API_KEY, FLOW_SECRET_KEY, FLOW_API_URL, FLOW_APP_URL) o YAPE_QR_BASE.",
+    };
   }
 
   const cuotas = await query<{
@@ -84,9 +89,13 @@ export async function crearIntencionPago(datos: {
     solicitud_id: number;
     agencia_id: number;
     sol_estado: string;
+    numero: number;
+    codigo: string;
+    correo: string;
   }>(
     `SELECT cu.id, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
-            cu.estado, cu.solicitud_id, s.agencia_id, s.estado AS sol_estado
+            cu.estado, cu.solicitud_id, s.agencia_id, s.estado AS sol_estado,
+            cu.numero, s.codigo, s.correo
      FROM cuotas cu
      JOIN solicitudes s ON s.id = cu.solicitud_id
      WHERE cu.id = $1`,
@@ -154,8 +163,30 @@ export async function crearIntencionPago(datos: {
     ],
   );
 
+  // Yape con Flow: se crea la orden y el cliente paga en el checkout de Flow (QR con monto fijo).
+  let flowUrl: string | null = null;
+  if (usaFlow) {
+    try {
+      const orden = await crearOrdenFlow({
+        intencionId: filas[0].id,
+        monto: Number(montoDecimal),
+        descripcion: `Cuota ${cu.numero} - ${cu.codigo}`,
+        email: cu.correo,
+      });
+      flowUrl = `${orden.url}?token=${orden.token}`;
+    } catch (err) {
+      console.error("crearIntencionPago (Flow):", err);
+      if (!qrBase) {
+        await query("UPDATE intenciones_pago SET estado = 'CANCELADA' WHERE id = $1", [filas[0].id]);
+        const detalle = err instanceof Error ? err.message : "error desconocido";
+        return { ok: false as const, mensaje: `No se pudo generar el cobro con Flow. ${detalle}` };
+      }
+      // Respaldo: si Flow falla pero hay QR manual configurado, se sigue con el QR manual.
+    }
+  }
+
   const qrDataUrl =
-    datos.medio === "yape" && qrBase
+    datos.medio === "yape" && !flowUrl && qrBase
       ? await QRCode.toDataURL(qrBase, { width: 260, margin: 2 })
       : null;
 
@@ -163,6 +194,7 @@ export async function crearIntencionPago(datos: {
     ok: true as const,
     intencionId: filas[0].id,
     montoMostrar: montoDecimal,
+    flowUrl,
     qrDataUrl,
     claveIdempotencia: clave,
     cuentaBanco: process.env.CUENTA_BANCARIA_INFO ?? "Cuenta bancaria no configurada",
