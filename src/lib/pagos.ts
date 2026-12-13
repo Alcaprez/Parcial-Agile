@@ -8,6 +8,7 @@ import {
   type PagoInput,
 } from "./pagoValidacion";
 import { puedeCobrar, type UsuarioLista } from "./prestamos";
+import { bloquearCaja, cajaCerrada } from "./caja";
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 
@@ -133,6 +134,13 @@ export async function registrarPagoTx(
     if (usado[0]) {
       const error = `Ese número de operación ya se usó en el comprobante ${usado[0].comprobante}.`;
       return { ok: false, mensaje: error, errores: { referencia: error } };
+    }
+  }
+  // Con la caja del día ya cerrada (arqueo hecho), no se aceptan más cobros en efectivo.
+  if (datos.medio === "efectivo") {
+    await bloquearCaja(q, user.id, hoy);
+    if (await cajaCerrada(q, user.id, hoy)) {
+      return { ok: false, mensaje: "Su caja de hoy ya está cerrada: no puede registrar más cobros en efectivo." };
     }
   }
   const montoC = parseMontoCentimos(datos.monto) as number;

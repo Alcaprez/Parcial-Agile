@@ -260,6 +260,23 @@ CREATE TABLE IF NOT EXISTS intenciones_pago (
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Cierre de caja diario: lo que contó quien cobró en efectivo frente a lo que registró.
+CREATE TABLE IF NOT EXISTS cierres_caja (
+  id           SERIAL PRIMARY KEY,
+  usuario_id   INTEGER NOT NULL REFERENCES usuarios(id),
+  agencia_id   INTEGER NOT NULL REFERENCES agencias(id),
+  fecha        DATE NOT NULL,
+  cobros       INTEGER NOT NULL CHECK (cobros >= 0),
+  esperado     NUMERIC(12,2) NOT NULL CHECK (esperado >= 0),
+  contado      NUMERIC(12,2) NOT NULL CHECK (contado >= 0),
+  observacion  TEXT,
+  cerrado_en   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  revisado_por INTEGER REFERENCES usuarios(id),
+  revisado_en  TIMESTAMPTZ,
+  UNIQUE (usuario_id, fecha)
+);
+CREATE INDEX IF NOT EXISTS idx_cierres_agencia_fecha ON cierres_caja (agencia_id, fecha);
+
 CREATE INDEX IF NOT EXISTS idx_intenciones_pendientes
   ON intenciones_pago (estado, medio, monto, expira_en);
 `;
