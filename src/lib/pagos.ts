@@ -30,6 +30,8 @@ export async function registrarPagoTx(
   cuotaId: number,
   entrada: PagoInput,
   clave: string,
+  /** Efectivo: céntimos entregados por el cliente en ventanilla (opcional). */
+  efectivoRecibido: number | null = null,
 ): Promise<RegistroPago> {
   if (!Number.isInteger(cuotaId) || cuotaId <= 0) return { ok: false, mensaje: "Cuota no válida." };
   if (user.rol !== "agente" && user.rol !== "administrador") {
@@ -136,12 +138,17 @@ export async function registrarPagoTx(
   const montoC = parseMontoCentimos(datos.monto) as number;
   const moraC = Math.min(montoC, Math.round(antes.mora * 100));
   const cuotaC = montoC - moraC;
+  const recibidoC = datos.medio === "efectivo" ? efectivoRecibido : null;
+  if (recibidoC !== null && recibidoC < montoC) {
+    const error = "El monto recibido no puede ser menor al monto a pagar.";
+    return { ok: false, mensaje: error, errores: { montoRecibido: error } };
+  }
 
   const ins = await q<{ id: number; comprobante: string }>(
     `INSERT INTO pagos
        (cuota_id, solicitud_id, agencia_id, monto, mora_aplicada, cuota_aplicada,
-        medio, referencia, fecha_pago, registrado_por, clave)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11)
+        medio, referencia, fecha_pago, registrado_por, clave, efectivo_recibido)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12)
      RETURNING id, comprobante`,
     [
       cuotaId,
@@ -155,6 +162,7 @@ export async function registrarPagoTx(
       hoy,
       user.id,
       clave,
+      recibidoC === null ? null : soles2(recibidoC),
     ],
   );
 

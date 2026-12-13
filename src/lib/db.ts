@@ -180,6 +180,8 @@ CREATE TABLE IF NOT EXISTS pagos (
   CHECK (monto = mora_aplicada + cuota_aplicada),
   CHECK (medio = 'efectivo' OR referencia IS NOT NULL)
 );
+-- Efectivo: lo que entregó el cliente en ventanilla (opcional); el vuelto es la diferencia con monto.
+ALTER TABLE pagos ADD COLUMN IF NOT EXISTS efectivo_recibido NUMERIC(12,2);
 CREATE INDEX IF NOT EXISTS idx_pagos_cuota ON pagos (cuota_id);
 CREATE INDEX IF NOT EXISTS idx_pagos_solicitud ON pagos (solicitud_id);
 CREATE INDEX IF NOT EXISTS idx_cuotas_venc ON cuotas (vencimiento) WHERE estado <> 'Pagada';

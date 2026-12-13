@@ -197,6 +197,25 @@ export function colorPrestamo(
   return "ninguno";
 }
 
+/* ---------------- Mora después de un pago (para el comprobante) ---------------- */
+
+export type MoraTrasPago =
+  | { tipo: "detenida"; hasta: string; reanuda: string; saldo: number }
+  | { tipo: "corre"; saldo: number }
+  | null;
+
+/**
+ * Qué pasa con la mora de la cuota después de un pago, con `d` calculado con los pagos hasta ese
+ * (inclusive) en `fecha`, la fecha del pago. null si la cuota quedó pagada o aún no estaba vencida.
+ */
+export function moraTrasPago(d: DeudaCuota, fecha: string): MoraTrasPago {
+  if (d.pagada || d.diasAtraso === 0) return null;
+  if (d.moraDetenida) {
+    return { tipo: "detenida", hasta: finDeMes(fecha), reanuda: inicioMesSiguiente(fecha), saldo: d.saldo };
+  }
+  return { tipo: "corre", saldo: d.saldo };
+}
+
 /* ---------------- Vista previa de un pago ---------------- */
 
 export type SimulacionPago = {

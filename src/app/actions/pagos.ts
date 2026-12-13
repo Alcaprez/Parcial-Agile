@@ -6,7 +6,13 @@ import QRCode from "qrcode";
 import { query, withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
 import { registrarPagoTx } from "@/lib/pagos";
-import { errorMontoRecibido, type ErroresPago, type PagoInput } from "@/lib/pagoValidacion";
+import {
+  errorEfectivoRecibido,
+  errorMontoRecibido,
+  parseMontoCentimos,
+  type ErroresPago,
+  type PagoInput,
+} from "@/lib/pagoValidacion";
 import { calcularDeuda, type PagoCuota } from "@/lib/mora";
 import { puedeCobrar } from "@/lib/prestamos";
 import { crearOrdenFlow, flowConfigurado } from "@/lib/flow";
@@ -33,10 +39,13 @@ export async function registrarPago(
   }
 
   // Se valida en el servidor: no basta con que el formulario lo exija.
-  if (String(entrada?.medio) !== "efectivo") {
-    const error = errorMontoRecibido(String(entrada?.montoRecibido ?? ""), String(entrada?.monto ?? ""));
-    if (error) return { ok: false, mensaje: error, errores: { montoRecibido: error } };
-  }
+  const esEfectivo = String(entrada?.medio) === "efectivo";
+  const recibido = String(entrada?.montoRecibido ?? "");
+  const error = esEfectivo
+    ? errorEfectivoRecibido(recibido, String(entrada?.monto ?? ""))
+    : errorMontoRecibido(recibido, String(entrada?.monto ?? ""));
+  if (error) return { ok: false, mensaje: error, errores: { montoRecibido: error } };
+  const efectivoRecibido = esEfectivo && recibido.trim() ? parseMontoCentimos(recibido) : null;
 
   let destino: string;
   try {
@@ -51,6 +60,7 @@ export async function registrarPago(
           referencia: String(entrada?.referencia ?? ""),
         },
         clave,
+        efectivoRecibido,
       ),
     );
     if (!r.ok) return r;

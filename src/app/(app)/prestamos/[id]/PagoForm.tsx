@@ -191,11 +191,16 @@ export default function PagoForm({
 
   function confirmarEfectivo() {
     start(async () => {
-      const r = await registrarPago(cuotaId, { monto, medio: "efectivo", referencia: "" }, clave.current);
+      const r = await registrarPago(
+        cuotaId,
+        { monto, medio: "efectivo", referencia: "", montoRecibido: recibido },
+        clave.current,
+      );
       if (r && !r.ok) {
         setConfirmando(false);
         setMensaje(r.mensaje);
         if (r.errores) setErrores(r.errores);
+        if (r.errores?.montoRecibido) setErrorRecibido(r.errores.montoRecibido);
       }
     });
   }
