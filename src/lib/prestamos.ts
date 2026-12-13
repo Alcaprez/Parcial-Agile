@@ -25,7 +25,7 @@ export type Consulta = {
   q: string;
   agencia: FiltroAgencia;
   estado: FiltroEstado;
-  /** true = vista inicial (sucursal propia, vigentes del mes + morosos). */
+  /** true = vista inicial (sucursal propia, cuotas del mes + morosos). */
   inicial: boolean;
 };
 
@@ -33,9 +33,14 @@ const ESTADOS: FiltroEstado[] = ["activos", "pagados", "judiciales", "todos"];
 const esc = (s: string) => s.replace(/[\\%_]/g, "\\$&");
 
 /**
- * Vista inicial (sin búsqueda): préstamos de la sucursal del usuario, con cuotas del mes actual
- * y las atrasadas; sin pagados ni judiciales y sin clientes de otras sucursales.
- * En cuanto el usuario busca o cambia un filtro se consulta sobre todo el historial.
+ * Decide qué se lista a partir de la búsqueda y los filtros.
+ *
+ * - Sin texto y con los filtros por defecto ("mi sucursal" + "vigentes y morosos") se muestra la
+ *   VISTA INICIAL: los préstamos de la sucursal del usuario cuya cuota corriente vence este mes o
+ *   ya está vencida. No salen los pagados, los judiciales ni los de otras sucursales.
+ * - Al escribir en el buscador sin tocar los filtros se busca en TODO: todas las sucursales y todos
+ *   los estados, pagados y judiciales incluidos ("a menos que los busque").
+ * - Los filtros siempre mandan sobre lo anterior, y los selects muestran lo que se aplicó.
  */
 export function parseConsulta(
   sp: { q?: unknown; agencia?: unknown; estado?: unknown },
@@ -51,16 +56,18 @@ export function parseConsulta(
   if (!tieneAgencia) agencia = "todas";
   const estado: FiltroEstado = estParam ?? (q ? "todos" : "activos");
 
-  const inicial = !estParam && q === "" && agencia === agenciaPorDefecto && estado === "activos";
+  // Se calcula con lo aplicado, no con lo que vino en la URL: así pulsar "Buscar" sin escribir
+  // nada deja la vista inicial intacta.
+  const inicial = q === "" && agencia === agenciaPorDefecto && estado === "activos";
   return { q, agencia, estado, inicial };
 }
 
-export type FilaCuota = {
-  cuotaId: number;
-  numero: number;
-  vencimiento: string;
-  total: number;
-  pagada: boolean;
+/**
+ * Una fila = un préstamo, representado por su "cuota corriente": la cuota más antigua que sigue
+ * pendiente o que se pagó hoy. Esa cuota es la que se cobra y la que da el color de la fila, así
+ * que al registrar el pago la misma fila pasa a negro durante el resto del día.
+ */
+export type FilaPrestamo = {
   solicitudId: number;
   codigo: string;
   plazo: number;
@@ -71,6 +78,15 @@ export type FilaCuota = {
   cliente: string;
   documento: string;
   estadoPrestamo: EstadoPrestamo;
+  cuotasPagadas: number;
+  cuotasVencidas: number;
+  saldoPrestamo: number;
+  /* Cuota corriente */
+  cuotaId: number;
+  numero: number;
+  vencimiento: string;
+  total: number;
+  pagada: boolean;
   color: ColorCuota;
   deuda: DeudaCuota;
   puedePagar: boolean;
@@ -78,12 +94,12 @@ export type FilaCuota = {
 
 export type ResultadoLista = {
   hoy: string;
-  filas: FilaCuota[];
+  filas: FilaPrestamo[];
   truncado: boolean;
   conteo: { rojo: number; amarillo: number; verde: number; negro: number };
 };
 
-export const LIMITE_FILAS = 500;
+export const LIMITE_FILAS = 300;
 
 type FilaSql = {
   cuota_id: number;
@@ -103,6 +119,9 @@ type FilaSql = {
   judicial: boolean;
   pagado: boolean;
   moroso: boolean;
+  cuotas_pagadas: number;
+  cuotas_vencidas: number;
+  saldo_prestamo: string;
   hoy: string;
 };
 
@@ -164,15 +183,18 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
   }
 
   if (c.inicial) {
-    // Vista inicial: ni judiciales ni pagados. Excepción: lo que se pagó este mismo mes sigue
-    // visible (en negro) hasta que termine el mes, para que el cambio de color se pueda ver.
+    // Vista inicial: solo préstamos de la sucursal que siguen debiendo algo. Quedan fuera los
+    // judiciales y los que ya están pagados por completo.
     where.push("s.judicial_en IS NULL");
-    where.push("(NOT pr.pagado OR pr.ultimo_pago >= date_trunc('month', h.hoy)::date)");
+    where.push("NOT pr.pagado");
+    // Y de esos, los que tocan ahora: cuota corriente vencida (moroso) o que vence dentro del mes.
+    // La cuota cobrada hoy también sigue a la vista, en negro, hasta que termine el día.
     where.push(`(
-      (cu.vencimiento >= date_trunc('month', h.hoy)::date
-        AND cu.vencimiento < (date_trunc('month', h.hoy) + interval '1 month')::date)
-      OR (cu.vencimiento < h.hoy AND cu.estado <> 'Pagada')
-      OR cu.pagada_en >= date_trunc('month', h.hoy)::date
+      (cu.estado <> 'Pagada' AND (
+         cu.vencimiento < h.hoy
+         OR (cu.vencimiento >= date_trunc('month', h.hoy)::date
+             AND cu.vencimiento < (date_trunc('month', h.hoy) + interval '1 month')::date)))
+      OR cu.pagada_en IS NOT DISTINCT FROM h.hoy
     )`);
   } else {
     if (c.estado === "activos") where.push("s.judicial_en IS NULL AND NOT pr.pagado");
@@ -186,8 +208,8 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
                      WHEN cu.vencimiento = h.hoy THEN 2
                      WHEN cu.vencimiento <= date_trunc('week', h.hoy)::date + 6 THEN 3
                      ELSE 4 END,
-                cu.vencimiento, s.id, cu.numero`
-    : "ORDER BY s.id DESC, cu.numero";
+                cu.vencimiento, s.id`
+    : "ORDER BY s.id DESC";
 
   const rows = await query<FilaSql>(
     `WITH h AS (SELECT (now() AT TIME ZONE 'America/Lima')::date AS hoy)
@@ -200,18 +222,29 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
             CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS cliente,
             COALESCE(c.dni, c.ruc) AS documento,
             (s.judicial_en IS NOT NULL) AS judicial,
-            pr.pagado, pr.moroso,
+            pr.pagado, pr.moroso, pr.cuotas_pagadas, pr.cuotas_vencidas, pr.saldo_prestamo,
             to_char(h.hoy, 'YYYY-MM-DD') AS hoy
-       FROM h, cuotas cu
-       JOIN solicitudes s ON s.id = cu.solicitud_id
+       FROM h, solicitudes s
        JOIN clientes c ON c.id = s.cliente_id
        JOIN agencias ag ON ag.id = s.agencia_id
        CROSS JOIN LATERAL (
          SELECT NOT bool_or(x.estado <> 'Pagada') AS pagado,
                 bool_or(x.estado <> 'Pagada' AND x.vencimiento < h.hoy) AS moroso,
-                max(x.pagada_en) AS ultimo_pago
+                count(*) FILTER (WHERE x.estado = 'Pagada')::int AS cuotas_pagadas,
+                count(*) FILTER (WHERE x.estado <> 'Pagada' AND x.vencimiento < h.hoy)::int AS cuotas_vencidas,
+                COALESCE(sum(x.total) FILTER (WHERE x.estado <> 'Pagada'), 0) AS saldo_prestamo
            FROM cuotas x WHERE x.solicitud_id = s.id
        ) pr
+       -- Cuota corriente: la más antigua pendiente o pagada hoy; si no hay ninguna, la última pagada.
+       CROSS JOIN LATERAL (
+         SELECT y.id, y.numero, y.vencimiento, y.total, y.estado, y.pagada_en
+           FROM cuotas y
+          WHERE y.solicitud_id = s.id
+          ORDER BY (y.estado = 'Pagada' AND (y.pagada_en IS DISTINCT FROM h.hoy)),
+                   CASE WHEN y.estado = 'Pagada' AND (y.pagada_en IS DISTINCT FROM h.hoy)
+                        THEN -y.numero ELSE y.numero END
+          LIMIT 1
+       ) cu
       WHERE ${where.join(" AND ")}
       ${orden}
       LIMIT ${LIMITE_FILAS + 1}`,
@@ -224,17 +257,12 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
   const pagos = await pagosPorCuota(visibles.map((r) => r.cuota_id));
 
   const conteo = { rojo: 0, amarillo: 0, verde: 0, negro: 0 };
-  const filas: FilaCuota[] = visibles.map((r) => {
+  const filas: FilaPrestamo[] = visibles.map((r) => {
     const deuda = calcularDeuda(r.vencimiento, Number(r.total), pagos.get(r.cuota_id) ?? [], hoy);
     const pagada = r.pagada || deuda.pagada;
     const color = colorCuota(r.vencimiento, pagada, hoy);
     if (color !== "ninguno") conteo[color]++;
     return {
-      cuotaId: r.cuota_id,
-      numero: r.numero,
-      vencimiento: r.vencimiento,
-      total: Number(r.total),
-      pagada,
       solicitudId: r.solicitud_id,
       codigo: r.codigo,
       plazo: r.plazo_meses,
@@ -245,6 +273,14 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
       cliente: r.cliente,
       documento: r.documento,
       estadoPrestamo: estadoPrestamo(r),
+      cuotasPagadas: r.cuotas_pagadas,
+      cuotasVencidas: r.cuotas_vencidas,
+      saldoPrestamo: Number(r.saldo_prestamo),
+      cuotaId: r.cuota_id,
+      numero: r.numero,
+      vencimiento: r.vencimiento,
+      total: Number(r.total),
+      pagada,
       color,
       deuda,
       puedePagar: !pagada && puedeCobrar(user, r.agencia_id),

@@ -23,7 +23,7 @@ export type DeudaCuota = {
   /** Días calendario de atraso (hoy − vencimiento), 0 si no está vencida. */
   diasAtraso: number;
   pagada: boolean;
-  /** true si hubo un pago de la deuda atrasada este mes: la mora está detenida hasta el 1.º del mes siguiente. */
+  /** true si este mes hubo una amortización de la cuota vencida: la mora está detenida hasta el 1.º del mes siguiente. */
   moraDetenida: boolean;
 };
 
@@ -54,9 +54,12 @@ const mismoMes = (a: string, b: string) => a.slice(0, 7) === b.slice(0, 7);
  * - Desde el día siguiente al vencimiento y por cada día de atraso se suma 1 % del saldo
  *   pendiente de la cuota (mora simple, sin interés sobre la mora).
  * - Todo pago se aplica primero a la mora acumulada y luego al saldo de la cuota.
- * - Si se amortiza (paga parte) una cuota ya vencida, la mora deja de cobrarse desde el día
- *   siguiente al pago y hasta el último día de ese mes. El día 1 del mes siguiente la mora
- *   se vuelve a aplicar sobre el saldo que quede.
+ * - Amortizar = pagar, después del vencimiento, TODA la mora acumulada y además parte del saldo
+ *   de la cuota. Si se amortiza, la mora deja de cobrarse desde el día siguiente al pago y hasta
+ *   el último día de ese mes. El día 1 del mes siguiente la mora se vuelve a aplicar sobre el
+ *   saldo que quede.
+ * - Pagar solo la mora (o una parte de ella) NO es amortizar: la mora sigue corriendo. Así un pago
+ *   simbólico (p. ej. S/ 0.01) no puede congelar la mora de todo el mes.
  * - Un pago hecho en la fecha de vencimiento o antes no detiene nada (todavía no hay mora).
  */
 export function calcularDeuda(
@@ -76,32 +79,38 @@ export function calcularDeuda(
   let diasMora = 0;
   let i = 0;
 
-  const aplicar = (c: number) => {
+  /** Aplica un pago (primero a la mora, luego al saldo). Devuelve cuánto bajó el saldo de la cuota. */
+  const aplicar = (c: number): number => {
     pagado += c;
     const aMora = Math.min(c, mora);
     mora -= aMora;
-    saldo -= Math.min(c - aMora, saldo);
+    const aSaldo = Math.min(c - aMora, saldo);
+    saldo -= aSaldo;
+    return aSaldo;
   };
 
   // Pagos hechos hasta el día del vencimiento (inclusive): solo reducen el saldo.
   while (i < ordenados.length && ordenados[i].fecha <= vencimiento) aplicar(ordenados[i++].c);
 
-  const pagosTardios = ordenados.filter((p) => p.fecha > vencimiento).map((p) => p.fecha);
-  const hayPagoTardioHoyOAntes = (dia: string) => pagosTardios.some((f) => f < dia && mismoMes(f, dia));
+  // Días en que hubo amortización (pago tardío que cubrió la mora y bajó el saldo).
+  const amortizaciones: string[] = [];
+  const moraDetenidaEl = (dia: string) => amortizaciones.some((f) => f < dia && mismoMes(f, dia));
 
   const atraso = Math.max(0, diasEntre(vencimiento, hoy));
   for (let n = 1; n <= atraso; n++) {
     const dia = sumarDias(vencimiento, n);
-    if (!hayPagoTardioHoyOAntes(dia) && saldo > 0) {
+    if (!moraDetenidaEl(dia) && saldo > 0) {
       mora += Math.max(1, Math.round(saldo / 100));
       diasMora++;
     }
-    while (i < ordenados.length && ordenados[i].fecha === dia) aplicar(ordenados[i++].c);
+    while (i < ordenados.length && ordenados[i].fecha === dia) {
+      if (aplicar(ordenados[i++].c) > 0) amortizaciones.push(dia);
+    }
   }
 
   const pagada = saldo === 0 && mora === 0;
   const manana = sumarDias(hoy, 1);
-  const moraDetenida = !pagada && atraso > 0 && hayPagoTardioHoyOAntes(manana) && mismoMes(hoy, manana);
+  const moraDetenida = !pagada && atraso > 0 && moraDetenidaEl(manana) && mismoMes(hoy, manana);
 
   return {
     saldo: aSoles(saldo),

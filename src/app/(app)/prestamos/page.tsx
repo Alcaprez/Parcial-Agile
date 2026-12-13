@@ -47,7 +47,7 @@ export default async function PrestamosPage({
       <h1>Préstamos</h1>
       <p className="sub">
         {consulta.inicial
-          ? `${tieneAgencia ? `Sucursal ${user.agencia}` : "Todas las sucursales"} · cuotas del mes actual y morosos`
+          ? `${tieneAgencia ? `Sucursal ${user.agencia}` : "Todas las sucursales"} · préstamos con cuota del mes actual y morosos`
           : "Resultado de la búsqueda"}
         {res ? ` · hoy es ${fechaCorta(res.hoy)}` : ""}
       </p>
@@ -95,6 +95,10 @@ export default async function PrestamosPage({
             )}
           </div>
         </div>
+        <p className="ayuda" style={{ margin: "8px 0 0", color: "var(--muted)" }}>
+          Al buscar por DNI/RUC, nombre o código se busca en todas las sucursales e incluye los pagados y
+          los judiciales. Use los filtros para acotar el resultado.
+        </p>
       </form>
 
       <div className="leyenda" aria-label="Leyenda de colores">
@@ -123,7 +127,7 @@ export default async function PrestamosPage({
         <div className="panel vacio">
           <p>
             {consulta.inicial
-              ? "No hay cuotas del mes actual ni préstamos morosos en su sucursal"
+              ? "No hay préstamos con cuota del mes actual ni morosos en su sucursal"
               : "No se encontraron préstamos con esos criterios"}
           </p>
         </div>
@@ -131,12 +135,12 @@ export default async function PrestamosPage({
         <>
           {consulta.inicial && (
             <p className="ayuda" style={{ margin: "0 0 10px", color: "var(--muted)" }}>
-              Los préstamos pagados, los judiciales y los de otras sucursales no se muestran aquí: use el buscador o los filtros para verlos.
+              Cada fila es un préstamo y muestra su cuota corriente, que es la que toca cobrar. Los préstamos pagados, los judiciales y los de otras sucursales no se muestran aquí: búsquelos por DNI/RUC, nombre o código, o use los filtros.
             </p>
           )}
           {res.truncado && (
             <div className="aviso warn" role="status">
-              Se muestran las primeras {LIMITE_FILAS} cuotas. Afine la búsqueda para ver el resto.
+              Se muestran los primeros {LIMITE_FILAS} préstamos. Afine la búsqueda para ver el resto.
             </div>
           )}
           <div className="tabla-wrap">
@@ -145,18 +149,18 @@ export default async function PrestamosPage({
                 <tr>
                   <th>Préstamo</th>
                   <th>Cliente</th>
-                  <th>Cuota</th>
+                  <th>Cuota a cobrar</th>
                   <th>Vence</th>
                   <th className="num">Cuota S/</th>
                   <th className="num">Mora</th>
                   <th className="num">Total a pagar</th>
-                  <th>Estado de la cuota</th>
+                  <th>Estado</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
                 {res.filas.map((f) => (
-                  <tr key={f.cuotaId} className={claseFila(f.color)} data-color={f.color}>
+                  <tr key={f.solicitudId} className={claseFila(f.color)} data-color={f.color}>
                     <td>
                       {f.codigo}
                       <small>
@@ -169,15 +173,24 @@ export default async function PrestamosPage({
                     </td>
                     <td>
                       {f.numero}/{f.plazo}
+                      <small>{f.cuotasPagadas} pagadas</small>
                     </td>
                     <td>{fechaCorta(f.vencimiento)}</td>
                     <td className="num">{soles(f.total)}</td>
                     <td className="num">{f.deuda.mora > 0 ? soles(f.deuda.mora) : "—"}</td>
-                    <td className="num">{f.pagada ? "—" : soles(f.deuda.deuda)}</td>
+                    <td className="num">
+                      {f.pagada ? "—" : soles(f.deuda.deuda)}
+                      {f.saldoPrestamo > 0 && <small>saldo {soles(f.saldoPrestamo)}</small>}
+                    </td>
                     <td>
                       <strong>{ETIQUETA_COLOR[f.color]}</strong>
                       {f.deuda.moraDetenida && !f.pagada && <small>Mora detenida este mes</small>}
-                      {f.color === "rojo" && <small>{f.deuda.diasAtraso} días de atraso</small>}
+                      {f.color === "rojo" && (
+                        <small>
+                          {f.deuda.diasAtraso} días de atraso
+                          {f.cuotasVencidas > 1 && ` · ${f.cuotasVencidas} cuotas vencidas`}
+                        </small>
+                      )}
                     </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       {f.puedePagar && (
