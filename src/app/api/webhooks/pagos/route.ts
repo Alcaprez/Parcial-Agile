@@ -3,6 +3,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { withTransaction } from "@/lib/db";
 import { registrarPagoTx } from "@/lib/pagos";
 import { notificarPago } from "@/lib/correo";
+import { interpretarEventoNotipagos, verificarFirmaNotipagos } from "@/lib/notipagos";
 
 type UsuarioTx = Parameters<typeof registrarPagoTx>[1];
 
@@ -11,7 +12,12 @@ interface EventoPagoNormalizado {
   montoCentimos: number;
   referencia: string;
   pagador?: string;
+  /** Hora del pago según el aviso: solo se concilia con cobros creados antes de esa hora. */
+  fechaPago?: string | null;
 }
+
+/** null = no autorizado (401); "omitir" = aviso válido que no registra pago (200). */
+type Verificacion = null | { tipo: "omitir"; motivo: string } | { tipo: "pago"; evento: EventoPagoNormalizado };
 
 function compararSeguro(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
@@ -40,10 +46,7 @@ function parsearMontoACentimos(valor: unknown): number | null {
   return null;
 }
 
-function verificarYNormalizar(
-  req: NextRequest,
-  rawBody: string
-): EventoPagoNormalizado | null {
+function verificarYNormalizar(req: NextRequest, rawBody: string): Verificacion {
   const origen = req.nextUrl.searchParams.get("origen"); // "notipagos" | "gmail"
 
   // 1) Google Apps Script (Transferencia bancaria por correo)
@@ -57,44 +60,39 @@ function verificarYNormalizar(
     if (!montoCentimos) return null;
 
     return {
-      medio: "transferencia",
-      montoCentimos,
-      referencia: sanitizarReferencia(String(data.referencia ?? ""), "TRF"),
-      pagador: typeof data.banco === "string" ? data.banco : undefined,
+      tipo: "pago",
+      evento: {
+        medio: "transferencia",
+        montoCentimos,
+        referencia: sanitizarReferencia(String(data.referencia ?? ""), "TRF"),
+        pagador: typeof data.banco === "string" ? data.banco : undefined,
+      },
     };
   }
 
-  // 2) NotiPagos (Yape / Plin desde Android)
-  const secretoNotipagos = process.env.NOTIPAGOS_WEBHOOK_SECRET ?? "";
-  const firmaRecibida =
-    req.headers.get("x-notipagos-signature") ??
-    req.headers.get("x-signature") ??
-    req.headers.get("x-hub-signature-256") ??
-    "";
+  // 2) NotiPagos (Yape desde la app Android), formato de su documentación oficial.
+  if (origen === "notipagos") {
+    const secreto = process.env.NOTIPAGOS_WEBHOOK_SECRET ?? "";
+    const firma = req.headers.get("x-notipagos-firma") ?? "";
+    // Sin secreto configurado o con firma inválida o vieja (más de 5 minutos) se rechaza.
+    if (!verificarFirmaNotipagos(firma, rawBody, secreto)) return null;
 
-  // Sin secreto configurado se rechaza todo (antes se aceptaba cualquier POST sin firma).
-  if (!secretoNotipagos) return null;
-  const esperadaHex = crypto
-    .createHmac("sha256", secretoNotipagos)
-    .update(rawBody)
-    .digest("hex");
-  const firmaLimpia = firmaRecibida.replace(/^sha256=/i, "");
-  if (!compararSeguro(firmaLimpia, esperadaHex)) return null;
+    const ev = interpretarEventoNotipagos(JSON.parse(rawBody));
+    if (ev.tipo === "prueba") return { tipo: "omitir", motivo: "Evento de prueba de NotiPagos" };
+    if (ev.tipo === "ignorado") return { tipo: "omitir", motivo: ev.motivo };
+    return {
+      tipo: "pago",
+      evento: {
+        medio: "yape",
+        montoCentimos: ev.montoCentimos,
+        referencia: ev.referencia,
+        pagador: ev.remitente ?? undefined,
+        fechaPago: ev.fechaNotif,
+      },
+    };
+  }
 
-  const data = JSON.parse(rawBody) as Record<string, unknown>;
-  const montoCentimos = parsearMontoACentimos(data.monto ?? data.amount ?? data.valor);
-  if (!montoCentimos) return null;
-
-  const appOrigen = String(data.app ?? data.billetera ?? data.provider ?? "yape").toLowerCase();
-  const medio: "yape" | "transferencia" = appOrigen.includes("yape") ? "yape" : "transferencia";
-  const refRaw = String(data.codigo_operacion ?? data.operation_id ?? data.id ?? "");
-
-  return {
-    medio,
-    montoCentimos,
-    referencia: sanitizarReferencia(refRaw, medio === "yape" ? "YAPE" : "PLIN"),
-    pagador: typeof data.remitente === "string" ? data.remitente : undefined,
-  };
+  return null;
 }
 
 export async function POST(req: NextRequest) {
@@ -104,21 +102,40 @@ export async function POST(req: NextRequest) {
     console.log("[webhook pagos]", req.nextUrl.searchParams.get("origen"), rawBody);
   }
 
-  let evento: EventoPagoNormalizado | null = null;
+  let verificacion: Verificacion = null;
   try {
-    evento = verificarYNormalizar(req, rawBody);
+    verificacion = verificarYNormalizar(req, rawBody);
   } catch {
     return NextResponse.json({ ok: false, error: "Payload inválido" }, { status: 400 });
   }
 
-  if (!evento) {
+  if (!verificacion) {
     return NextResponse.json({ ok: false, error: "No autorizado o monto inválido" }, { status: 401 });
   }
+  // Aviso auténtico que no corresponde a un cobro (prueba, Plin, otra moneda): se responde 200 para
+  // que el proveedor no lo reintente.
+  if (verificacion.tipo === "omitir") {
+    return NextResponse.json({ ok: true, conciliado: false, motivo: verificacion.motivo });
+  }
+  const evento = verificacion.evento;
 
   const montoDecimal = (evento.montoCentimos / 100).toFixed(2);
 
   try {
     const resultado = await withTransaction(async (q) => {
+      // El mismo aviso puede llegar más de una vez (reintentos): se procesa una sola vez.
+      await q("SELECT pg_advisory_xact_lock(hashtext($1))", [`aviso:${evento.medio}:${evento.referencia}`]);
+      const yaUsado = await q(
+        `SELECT 1 FROM pagos WHERE medio = $1 AND referencia = $2
+         UNION ALL
+         SELECT 1 FROM intenciones_pago WHERE medio = $1 AND referencia_recibida = $2
+         LIMIT 1`,
+        [evento.medio, evento.referencia],
+      );
+      if (yaUsado.length > 0) {
+        return { conciliado: false as const, motivo: "Aviso ya procesado" };
+      }
+
       const intenciones = await q<{
         id: number;
         cuota_id: number;
@@ -132,10 +149,11 @@ export async function POST(req: NextRequest) {
            AND medio = $1
            AND monto = $2::numeric(12,2)
            AND expira_en > now()
+           AND ($3::timestamptz IS NULL OR creado_en <= $3::timestamptz + interval '2 minutes')
          ORDER BY creado_en DESC
          LIMIT 1
          FOR UPDATE SKIP LOCKED`,
-        [evento.medio, montoDecimal]
+        [evento.medio, montoDecimal, evento.fechaPago ?? null]
       );
 
       if (intenciones.length === 0) {
