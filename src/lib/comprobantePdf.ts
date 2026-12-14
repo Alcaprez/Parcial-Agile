@@ -1,7 +1,7 @@
 // PDF del comprobante de pago que se adjunta al correo: mismo contenido y orden que la página web
 // del comprobante. JS puro (pdf-lib): funciona en Vercel y en `npm test`.
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
-import type { DatosComprobante } from "./comprobante";
+import type { DatosComprobante } from "./comprobantePago";
 
 const NOMBRE_MEDIO = { efectivo: "Efectivo", yape: "Yape", transferencia: "Transferencia" } as const;
 

@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import { cargarComprobante } from "./comprobante";
+import { cargarComprobante } from "./comprobantePago";
 import { armarCorreoPago, type DatosCorreoPago } from "./correoPago";
 import { armarPdfPago } from "./comprobantePdf";
 
