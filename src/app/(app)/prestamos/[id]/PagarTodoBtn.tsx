@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import { cancelarPrestamo } from "@/app/actions/pagos";
 import { parseMontoCentimos } from "@/lib/pagoValidacion";
+import { IGV_ETIQUETA, igvDe } from "@/lib/igv";
 
 const soles = (n: number) => new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" }).format(n);
 
@@ -31,8 +32,12 @@ export default function PagarTodoBtn({
   const [clave, setClave] = useState(() => crypto.randomUUID());
   const [pending, start] = useTransition();
 
+  // `total` es lo que se aplica a la deuda (se envía tal cual para detectar si cambió). Cada cuota lleva
+  // además su IGV (18 %), calculado igual que en el servidor: el cliente paga total + IGV.
   const totalTexto = total.toFixed(2);
-  const totalC = Math.round(total * 100);
+  const igvCuota = (c: CuotaResumen) => igvDe(Math.round(c.deuda * 100));
+  const igvTotalC = cuotas.reduce((a, c) => a + igvCuota(c), 0);
+  const totalC = Math.round(total * 100) + igvTotalC;
   const recibidoC = recibido.trim() ? parseMontoCentimos(recibido) : null;
   const vuelto = recibidoC !== null && recibidoC >= totalC ? (recibidoC - totalC) / 100 : null;
   const moraTotal = cuotas.reduce((a, c) => a + Math.round(c.mora * 100), 0) / 100;
@@ -40,6 +45,10 @@ export default function PagarTodoBtn({
   function confirmar() {
     setError(null);
     setErrorRecibido(null);
+    if (recibidoC !== null && recibidoC < totalC) {
+      setErrorRecibido("El efectivo recibido no puede ser menor al total a pagar (con IGV).");
+      return;
+    }
     start(async () => {
       const r = await cancelarPrestamo(solicitudId, totalTexto, recibido, clave);
       // Si vuelve, hubo error (si no, redirige al resumen). Nueva clave para el siguiente intento.
@@ -54,7 +63,7 @@ export default function PagarTodoBtn({
   return (
     <>
       <button className="btn sec" type="button" onClick={() => setAbierto(true)}>
-        Pagar todo el préstamo ({soles(total)})
+        Pagar todo el préstamo ({soles(totalC / 100)} con IGV)
       </button>
 
       {/* El modal va en document.body: así, aunque el botón esté dentro del formulario de la cuota,
@@ -75,6 +84,7 @@ export default function PagarTodoBtn({
                       <th>Cuota</th>
                       <th className="num">Saldo</th>
                       <th className="num">Mora</th>
+                      <th className="num">IGV</th>
                       <th className="num">A pagar</th>
                     </tr>
                   </thead>
@@ -84,17 +94,21 @@ export default function PagarTodoBtn({
                         <td>{c.numero}</td>
                         <td className="num">{soles(c.saldo)}</td>
                         <td className="num">{c.mora > 0 ? soles(c.mora) : "—"}</td>
-                        <td className="num">{soles(c.deuda)}</td>
+                        <td className="num">{soles(igvCuota(c) / 100)}</td>
+                        <td className="num">{soles((Math.round(c.deuda * 100) + igvCuota(c)) / 100)}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr>
-                      <td colSpan={3}>
-                        <strong>Total a pagar{moraTotal > 0 ? ` (incluye ${soles(moraTotal)} de mora)` : ""}</strong>
+                      <td colSpan={4}>
+                        <strong>
+                          Total a pagar (incluye {soles(igvTotalC / 100)} de {IGV_ETIQUETA}
+                          {moraTotal > 0 ? ` y ${soles(moraTotal)} de mora` : ""})
+                        </strong>
                       </td>
                       <td className="num">
-                        <strong>{soles(total)}</strong>
+                        <strong>{soles(totalC / 100)}</strong>
                       </td>
                     </tr>
                   </tfoot>
@@ -106,7 +120,7 @@ export default function PagarTodoBtn({
                 <input
                   id="recibido-todo"
                   inputMode="decimal"
-                  placeholder={`Ej. ${Math.ceil(total)}.00 (opcional)`}
+                  placeholder={`Ej. ${Math.ceil(totalC / 100)}.00 (opcional)`}
                   value={recibido}
                   onChange={(e) => {
                     setRecibido(e.target.value);
@@ -131,7 +145,7 @@ export default function PagarTodoBtn({
 
               <div className="acciones">
                 <button className="btn" type="button" onClick={confirmar} disabled={pending}>
-                  {pending ? "Registrando…" : `Sí, cobrar ${soles(total)}`}
+                  {pending ? "Registrando…" : `Sí, cobrar ${soles(totalC / 100)}`}
                 </button>
                 <button className="btn sec" type="button" onClick={() => setAbierto(false)} disabled={pending}>
                   Cancelar

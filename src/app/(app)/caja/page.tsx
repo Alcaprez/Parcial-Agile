@@ -98,7 +98,8 @@ export default async function CajaPage({
 
     if (tieneCaja) {
       cobros = await query<Cobro>(
-        `SELECT p.id, p.comprobante, p.monto, p.pagado_en, s.id AS solicitud_id, s.codigo AS sol_codigo,
+        // En caja entra lo que pagó el cliente: el monto aplicado a la deuda más su IGV (18 %).
+        `SELECT p.id, p.comprobante, (p.monto + p.igv) AS monto, p.pagado_en, s.id AS solicitud_id, s.codigo AS sol_codigo,
                 CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS cliente
            FROM pagos p
            JOIN solicitudes s ON s.id = p.solicitud_id
@@ -133,7 +134,7 @@ export default async function CajaPage({
       // Días anteriores con cobros en efectivo y sin cierre: dinero que nadie cuadró.
       sinCerrar = await query<SinCerrar>(
         `SELECT u.nombre AS usuario, ag.nombre AS agencia, to_char(p.fecha_pago, 'YYYY-MM-DD') AS fecha,
-                count(*)::int AS cobros, sum(p.monto) AS total
+                count(*)::int AS cobros, sum(p.monto + p.igv) AS total
            FROM pagos p
            JOIN usuarios u ON u.id = p.registrado_por
            JOIN agencias ag ON ag.id = p.agencia_id
@@ -194,7 +195,7 @@ export default async function CajaPage({
                     <th>Comprobante</th>
                     <th>Préstamo</th>
                     <th>Cliente</th>
-                    <th className="num">Monto</th>
+                    <th className="num">Cobrado (con IGV)</th>
                   </tr>
                 </thead>
                 <tbody>

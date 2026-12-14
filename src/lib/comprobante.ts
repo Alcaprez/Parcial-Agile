@@ -48,7 +48,7 @@ export type ComprobanteCargado = {
 
 export async function cargarComprobante(solicitudId: number, pagoId: number): Promise<ComprobanteCargado | null> {
   const rows = await query<Fila>(
-    `SELECT p.id, p.comprobante, p.monto, COALESCE(ip.igv, 0) AS igv, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia, p.efectivo_recibido,
+    `SELECT p.id, p.comprobante, p.monto, COALESCE(NULLIF(p.igv, 0), ip.igv, 0) AS igv, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia, p.efectivo_recibido,
             to_char(p.fecha_pago, 'YYYY-MM-DD') AS fecha_pago, p.pagado_en, p.correo_enviado_a, p.correo_enviado_en,
             cu.id AS cuota_id, cu.numero, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
             s.plazo_meses, s.codigo AS sol_codigo, s.agencia_id, ag.nombre AS agencia,

@@ -14,7 +14,7 @@ import {
   errorMontoRecibido,
   type ErroresPago,
 } from "@/lib/pagoValidacion";
-import { IGV_ETIQUETA } from "@/lib/igv";
+import { IGV_ETIQUETA, igvDe } from "@/lib/igv";
 
 const soles = (n: number) =>
   new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" }).format(n);
@@ -24,7 +24,7 @@ interface IntencionActiva {
   medio: "yape" | "transferencia";
   /** Monto que se aplica a la cuota (sin IGV). */
   montoMostrar: string;
-  /** IGV (18 %) que se suma al cobro con Flow; null si no aplica. */
+  /** IGV (18 %) que se suma al cobro. */
   igvMostrar: string | null;
   /** Lo que paga el cliente: montoMostrar + IGV. */
   totalCobrar: string;
@@ -93,10 +93,14 @@ export default function PagoForm({
       ? simularPago({ saldo, mora, diasAtraso }, montoC / 100, hoy)
       : null;
 
+  // Todo pago lleva IGV (18 %): el monto se aplica a la deuda y el cliente paga monto + IGV.
+  const igvC = montoC !== null && montoC > 0 ? igvDe(montoC) : 0;
+  const totalC = montoC !== null ? montoC + igvC : null;
+
   const recibidoC = recibido.trim() ? parseMontoCentimos(recibido) : null;
   const vuelto =
-    medio === "efectivo" && recibidoC !== null && montoC !== null && recibidoC >= montoC
-      ? (recibidoC - montoC) / 100
+    medio === "efectivo" && recibidoC !== null && totalC !== null && recibidoC >= totalC
+      ? (recibidoC - totalC) / 100
       : null;
 
   // Polling cada 2.5 s mientras el modal digital esté esperando pago real
@@ -157,8 +161,8 @@ export default function PagoForm({
           setErrorRecibido("Ingrese un monto recibido válido.");
           return;
         }
-        if (montoC !== null && recibidoC < montoC) {
-          setErrorRecibido("El monto recibido no puede ser menor al monto a pagar.");
+        if (totalC !== null && recibidoC < totalC) {
+          setErrorRecibido("El monto recibido no puede ser menor al total a pagar (con IGV).");
           return;
         }
       }
@@ -311,6 +315,11 @@ export default function PagoForm({
                 Puede pagar todo o una parte. Todo pago se aplica primero a la mora y luego a la cuota.
               </span>
             )}
+            {totalC !== null && montoC !== null && montoC > 0 && montoC <= deudaC && (
+              <span className="ayuda">
+                + {IGV_ETIQUETA}: {soles(igvC / 100)} · <strong>Total a cobrar: {soles(totalC / 100)}</strong>
+              </span>
+            )}
           </div>
 
           <div className="campo">
@@ -395,7 +404,10 @@ export default function PagoForm({
           <div className="modal">
             <h2 id="conf-pago">Confirmar pago en efectivo</h2>
             <p>
-              Cuota {numero}: <strong>{soles((montoC ?? 0) / 100)}</strong> por {ETIQUETA_MEDIO[medio]}.
+              Cuota {numero}: <strong>{soles((totalC ?? 0) / 100)}</strong> por {ETIQUETA_MEDIO[medio]}.
+            </p>
+            <p className="sub" style={{ marginTop: 0 }}>
+              {soles((montoC ?? 0) / 100)} a la deuda + {IGV_ETIQUETA} {soles(igvC / 100)}.
             </p>
             {vuelto !== null && (
               <p>
@@ -476,7 +488,7 @@ export default function PagoForm({
                   style={{ display: "inline-block", borderRadius: 8, border: "1px solid #e5e7eb" }}
                 />
                 <p className="ayuda" style={{ marginTop: 6 }}>
-                  Escanee desde Yape e ingrese exactamente <strong>S/ {intencion.montoMostrar}</strong>.
+                  Escanee desde Yape e ingrese exactamente <strong>S/ {intencion.totalCobrar}</strong> (IGV incluido).
                 </p>
                 {intencion.confirmacionAutomatica && (
                   <p className="ayuda" style={{ marginTop: 4 }}>

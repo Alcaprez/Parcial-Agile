@@ -44,7 +44,7 @@ export default async function TransferenciasPage() {
     [pendientes, resueltas] = await Promise.all([
       query<PorVerificar>(
         `SELECT ct.id, ct.referencia, ct.monto, ct.banco, ct.fecha_texto, ct.reenviada_por, ct.recibida_en,
-                s.codigo AS sol_codigo, ip.monto AS cobro_monto
+                s.codigo AS sol_codigo, (ip.monto + ip.igv) AS cobro_monto
            FROM constancias_transferencia ct
            LEFT JOIN intenciones_pago ip ON ip.id = ct.intencion_id AND ip.estado = 'PENDIENTE'
            LEFT JOIN solicitudes s ON s.id = ip.solicitud_id
@@ -110,7 +110,7 @@ export default async function TransferenciasPage() {
                     <td>
                       {c.sol_codigo && (
                         <small className="ayuda" style={{ display: "block", marginBottom: 4 }}>
-                          Coincide con un cobro pendiente de {c.sol_codigo} por {soles(c.cobro_monto ?? c.monto)}.
+                          Coincide con un cobro pendiente de {c.sol_codigo} por {soles(c.cobro_monto ?? c.monto)} (IGV incluido).
                         </small>
                       )}
                       <ResolverYape

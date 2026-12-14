@@ -104,7 +104,10 @@ export async function armarPdfPago(d: DatosComprobante): Promise<Uint8Array> {
   fila("Medio de pago", `${NOMBRE_MEDIO[d.medio]}${d.referencia ? ` · op. ${d.referencia}` : ""}`);
   if (d.medio === "efectivo" && d.efectivoRecibido !== null) {
     fila("Efectivo recibido", soles(d.efectivoRecibido));
-    fila("Vuelto entregado", soles((Math.round(d.efectivoRecibido * 100) - Math.round(d.monto * 100)) / 100));
+    fila(
+      "Vuelto entregado",
+      soles((Math.round(d.efectivoRecibido * 100) - Math.round(d.monto * 100) - Math.round(igv * 100)) / 100),
+    );
   }
   if ((d.exceso ?? 0) > 0 && d.yapeRecibido != null) {
     fila("Yape recibido", soles(d.yapeRecibido));

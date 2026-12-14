@@ -14,6 +14,7 @@ type Fila = {
   comprobante: string;
   numero: number;
   monto: string;
+  igv: string;
   mora_aplicada: string;
   cuota_aplicada: string;
   pagado_en: Date;
@@ -69,7 +70,7 @@ export default async function CancelacionPage({
     );
     // Solo pagos de este préstamo: no se puede armar un resumen con pagos ajenos cambiando la URL.
     filas = await query<Fila>(
-      `SELECT p.id, p.comprobante, cu.numero, p.monto, p.mora_aplicada, p.cuota_aplicada, p.pagado_en,
+      `SELECT p.id, p.comprobante, cu.numero, p.monto, p.igv, p.mora_aplicada, p.cuota_aplicada, p.pagado_en,
               u.nombre AS cajero
          FROM pagos p
          JOIN cuotas cu ON cu.id = p.cuota_id
@@ -92,7 +93,10 @@ export default async function CancelacionPage({
   if (!cab || filas.length === 0) notFound();
 
   const centimos = (v: string) => Math.round(Number(v) * 100);
-  const totalC = filas.reduce((a, f) => a + centimos(f.monto), 0);
+  const aplicadoC = filas.reduce((a, f) => a + centimos(f.monto), 0);
+  const igvC = filas.reduce((a, f) => a + centimos(f.igv), 0);
+  // Lo que pagó el cliente: lo aplicado a la deuda más el IGV (18 %) de cada cuota.
+  const totalC = aplicadoC + igvC;
   const moraC = filas.reduce((a, f) => a + centimos(f.mora_aplicada), 0);
   const recibidoC = sp.recibido && /^\d{1,7}(\.\d{1,2})?$/.test(sp.recibido) ? centimos(sp.recibido) : null;
   const cancelado = cab.pendientes === 0;
@@ -136,6 +140,7 @@ export default async function CancelacionPage({
               <th style={{ textAlign: "left" }}>Comprobante · cuota</th>
               <th>Mora</th>
               <th>A la cuota</th>
+              <th>IGV (18 %)</th>
               <th>Total</th>
             </tr>
           </thead>
@@ -150,18 +155,20 @@ export default async function CancelacionPage({
                 </td>
                 <td>{Number(f.mora_aplicada) > 0 ? soles(f.mora_aplicada) : "—"}</td>
                 <td>{soles(f.cuota_aplicada)}</td>
-                <td>{soles(f.monto)}</td>
+                <td>{soles(f.igv)}</td>
+                <td>{soles((centimos(f.monto) + centimos(f.igv)) / 100)}</td>
               </tr>
             ))}
             <tr className="total">
               <td style={{ textAlign: "left" }}>TOTAL PAGADO (efectivo)</td>
               <td>{moraC > 0 ? soles(moraC / 100) : "—"}</td>
-              <td>{soles((totalC - moraC) / 100)}</td>
+              <td>{soles((aplicadoC - moraC) / 100)}</td>
+              <td>{soles(igvC / 100)}</td>
               <td>{soles(totalC / 100)}</td>
             </tr>
             {recibidoC !== null && recibidoC >= totalC && (
               <tr>
-                <td style={{ textAlign: "left" }} colSpan={3}>
+                <td style={{ textAlign: "left" }} colSpan={4}>
                   Efectivo recibido · vuelto
                 </td>
                 <td>
@@ -170,7 +177,7 @@ export default async function CancelacionPage({
               </tr>
             )}
             <tr>
-              <td style={{ textAlign: "left" }} colSpan={3}>
+              <td style={{ textAlign: "left" }} colSpan={4}>
                 Estado del préstamo
               </td>
               <td>

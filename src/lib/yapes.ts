@@ -19,7 +19,7 @@ import {
   type MedioDevolucion,
 } from "./devolucion";
 import { calcularDeuda } from "./mora";
-import { repartirYape } from "./notipagos";
+import { repartirConIgv } from "./igv";
 import { registrarPagoTx } from "./pagos";
 import { puedeCobrar } from "./prestamos";
 
@@ -70,7 +70,14 @@ async function dejarSinAsignar(q: Q, avisoId: number, motivo: string): Promise<R
   return { conciliado: false, motivo };
 }
 
-type Intencion = { id: number; cuota_id: number; creado_por: number; clave_idempotencia: string; monto: string };
+type Intencion = {
+  id: number;
+  cuota_id: number;
+  creado_por: number;
+  clave_idempotencia: string;
+  monto: string;
+  igv: string;
+};
 
 /** Procesa un Yape avisado por NotiPagos (firma ya verificada). Ningún aviso se pierde. */
 export async function procesarAvisoYapeTx(q: Q, aviso: AvisoYape): Promise<ResultadoAviso> {
@@ -97,12 +104,12 @@ export async function procesarAvisoYapeTx(q: Q, aviso: AvisoYape): Promise<Resul
   // Solo cuentan cobros creados antes del Yape (con 2 minutos de margen por el reloj del celular).
   const filtro = `estado = 'PENDIENTE' AND medio = 'yape' AND expira_en > now()
                   AND ($1::timestamptz IS NULL OR creado_en <= $1::timestamptz + interval '2 minutes')`;
-  const columnas = "id, cuota_id, creado_por, clave_idempotencia, monto";
+  const columnas = "id, cuota_id, creado_por, clave_idempotencia, monto, igv";
 
   let intencion = (
     await q<Intencion>(
       `SELECT ${columnas} FROM intenciones_pago
-        WHERE ${filtro} AND monto = $2::numeric(12,2)
+        WHERE ${filtro} AND monto + igv = $2::numeric(12,2)
         ORDER BY creado_en DESC LIMIT 1 FOR UPDATE SKIP LOCKED`,
       [aviso.fechaPago, montoDecimal],
     )
@@ -130,7 +137,9 @@ export async function procesarAvisoYapeTx(q: Q, aviso: AvisoYape): Promise<Resul
 
   const deudaC = await deudaCuotaTx(q, intencion.cuota_id);
   if (deudaC === null) return dejarSinAsignar(q, avisoId, "La cuota del cobro ya estaba pagada.");
-  const { aplicarC, excesoC } = repartirYape(aviso.montoCentimos, deudaC);
+  // Lo que llegó cubre la deuda más su IGV (18 %); lo que sobra se devuelve.
+  const { aplicarC, igvC, excesoC } = repartirConIgv(aviso.montoCentimos, deudaC);
+  if (aplicarC <= 0) return dejarSinAsignar(q, avisoId, "El Yape no alcanza para aplicar un pago con IGV.");
 
   const registro = await registrarPagoTx(
     q,
@@ -138,6 +147,8 @@ export async function procesarAvisoYapeTx(q: Q, aviso: AvisoYape): Promise<Resul
     intencion.cuota_id,
     { monto: soles2(aplicarC), medio: "yape", referencia: aviso.referencia },
     intencion.clave_idempotencia,
+    null,
+    igvC,
   );
   if (!registro.ok) return dejarSinAsignar(q, avisoId, registro.mensaje);
 
@@ -145,7 +156,7 @@ export async function procesarAvisoYapeTx(q: Q, aviso: AvisoYape): Promise<Resul
     "UPDATE intenciones_pago SET estado = 'PAGADA', pago_id = $1, referencia_recibida = $2 WHERE id = $3",
     [registro.pagoId, aviso.referencia, intencion.id],
   );
-  const cobradoC = Math.round(Number(intencion.monto) * 100);
+  const cobradoC = Math.round(Number(intencion.monto) * 100) + Math.round(Number(intencion.igv) * 100);
   await q(
     `UPDATE avisos_yape
         SET estado = 'APLICADO', pago_id = $1, exceso = $2::numeric(12,2), resuelto_en = now(), motivo = $3
@@ -205,13 +216,16 @@ export async function aplicarAvisoTx(
   const deudaC = cuota ? await deudaCuotaTx(q, cuota.id) : null;
   if (!cuota || deudaC === null) return { ok: false, mensaje: "Ese préstamo no tiene cuotas pendientes." };
 
-  const { aplicarC, excesoC } = repartirYape(Math.round(Number(aviso.monto) * 100), deudaC);
+  const { aplicarC, igvC, excesoC } = repartirConIgv(Math.round(Number(aviso.monto) * 100), deudaC);
+  if (aplicarC <= 0) return { ok: false, mensaje: "El Yape no alcanza para aplicar un pago con IGV." };
   const registro = await registrarPagoTx(
     q,
     user,
     cuota.id,
     { monto: soles2(aplicarC), medio: "yape", referencia: aviso.referencia },
     crypto.randomUUID(),
+    null,
+    igvC,
   );
   if (!registro.ok) return { ok: false, mensaje: registro.mensaje };
 
