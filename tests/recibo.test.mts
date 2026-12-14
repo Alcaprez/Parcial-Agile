@@ -1,9 +1,8 @@
-// Recibo de pago con formato de boleta: monto en letras, ítems, totales y QR.
+// Recibo de pago con formato de boleta: monto en letras, ítems y totales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { enteroEnLetras, montoEnLetras } from "../src/lib/letras.ts";
 import { filasComprobante, filasImportes, filasPago, NOTA_LEGAL, reciboBoleta, type DatosComprobante } from "../src/lib/comprobanteVista.ts";
-import { qrMatriz, qrSvg } from "../src/lib/qr.ts";
 import { armarPdfPago } from "../src/lib/comprobantePdf.ts";
 
 test("números en letras: casos especiales del castellano", () => {
@@ -44,7 +43,6 @@ test("recibo tipo boleta: ítems de cuota y mora, op. gravada + IGV = importe to
   assert.deepEqual(r.totales.map((t) => t.etiqueta), ["Op. gravada", "IGV (18 %)"]);
   assert.equal(r.total.replace(/\s/g, ""), "S/428.73");
   assert.equal(r.enLetras, "SON: CUATROCIENTOS VEINTIOCHO CON 73/100 SOLES");
-  assert.equal(r.qr, "ALGARROBO|REC-000123|2026-12-14|DNI 45871236|65.40|428.73");
   assert.ok(r.datos.some((x) => x.etiqueta === "DNI" && x.valor === "45871236"));
 });
 
@@ -66,18 +64,9 @@ test("recibo: el detalle del pago no repite los importes y juntos forman el comp
   assert.deepEqual(filasComprobante(base), [...filasImportes(base), ...pago]);
 });
 
-test("recibo: la nota dice claramente que es interno y sin valor tributario", () => {
-  assert.match(NOTA_LEGAL, /Recibo interno/);
-  assert.match(NOTA_LEGAL, /No es un comprobante electrónico de SUNAT/);
-});
-
-test("QR: matriz cuadrada y SVG solo con geometría", () => {
-  const m = qrMatriz("ALGARROBO|REC-000123");
-  assert.ok(m.length >= 21);
-  assert.ok(m.every((f) => f.length === m.length));
-  const svg = qrSvg("<script>alert(1)</script>");
-  assert.doesNotMatch(svg, /script/);
-  assert.match(svg, /^<svg [^>]*viewBox="0 0 \d+ \d+"/);
+test("recibo: nota breve de que no es un documento oficial de SUNAT y sin QR", () => {
+  assert.equal(NOTA_LEGAL, "No es un documento oficial de SUNAT.");
+  assert.ok(!("qr" in reciboBoleta(base)));
 });
 
 test("PDF del recibo: se genera con ítems, mora y exceso de Yape", async () => {

@@ -10,7 +10,6 @@ import {
   reciboBoleta,
   type DatosComprobante as DatosVista,
 } from "./comprobanteVista.ts";
-import { qrMatriz } from "./qr.ts";
 
 // La fuente estándar del PDF solo codifica Latin-1: cualquier otro carácter se reemplaza.
 const limpiar = (s: string) => s.replace(/[^\x20-\x7E -ÿ]/g, "?");
@@ -187,32 +186,10 @@ export async function armarPdfPago(d: DatosComprobante): Promise<Uint8Array> {
     y -= 24;
   }
 
-  // Pie: QR con los datos del recibo y nota
+  // Pie: quién atendió y, en letra pequeña, que no es un documento oficial de SUNAT
   y -= 12;
-  const matriz = qrMatriz(r.qr);
-  const ladoQr = 84;
-  const modulo = ladoQr / matriz.length;
-  const qrY = y - ladoQr;
-  matriz.forEach((fila, i) =>
-    fila.forEach((oscuro, j) => {
-      if (oscuro) {
-        pagina.drawRectangle({
-          x: margen + j * modulo,
-          y: qrY + ladoQr - (i + 1) * modulo,
-          width: modulo,
-          height: modulo,
-          color: negro,
-        });
-      }
-    }),
-  );
-  const pieX = margen + ladoQr + 16;
-  let pieY = y - 20;
-  texto(`Atendido por ${d.cajero}.`, pieX, pieY, 9, normal, gris);
-  for (const l of envolver(limpiar(NOTA_LEGAL), normal, 9, derechaX - pieX)) {
-    pieY -= 13;
-    texto(l, pieX, pieY, 9, normal, gris);
-  }
+  texto(`Atendido por ${d.cajero}.`, margen, y, 9, normal, gris);
+  texto(NOTA_LEGAL, margen, y - 12, 7, normal, gris);
 
   return pdf.save();
 }

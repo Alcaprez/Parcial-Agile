@@ -4,7 +4,6 @@ import ReintentarBtn from "@/components/ReintentarBtn";
 import { cargarComprobante, type ComprobanteCargado } from "@/lib/comprobante";
 import { LogoMark } from "@/components/Logo";
 import { EMISOR, filasPago, NOTA_LEGAL, reciboBoleta } from "@/lib/comprobanteVista";
-import { qrSvg } from "@/lib/qr";
 import { puedeEnviarComprobante } from "@/lib/correoComprobante";
 import { fechaLima } from "@/lib/formato";
 import { usuarioActual } from "@/lib/session";
@@ -129,11 +128,9 @@ export default async function ComprobantePage({
         </table>
 
         <div className="pie">
-          {/* El SVG solo contiene la geometría del QR (números), no texto del usuario. */}
-          <div className="qr" dangerouslySetInnerHTML={{ __html: qrSvg(r.qr) }} />
           <div>
-            Atendido por {d.cajero}.<br />
-            {NOTA_LEGAL}
+            Atendido por {d.cajero}.
+            <div className="nota-legal">{NOTA_LEGAL}</div>
           </div>
         </div>
       </div>

@@ -43,22 +43,16 @@ export type FilaComprobante =
   | { tipo: "dato" | "total"; etiqueta: string; valor: string }
   | { tipo: "nota"; texto: string };
 
-export const NOTA_LEGAL =
-  "Recibo interno de pago emitido por ALGARROBO. No es un comprobante electrónico de SUNAT ni tiene valor tributario.";
+export const NOTA_LEGAL = "No es un documento oficial de SUNAT.";
 
 /** Datos del emisor que encabezan el recibo. */
 export const EMISOR = { nombre: "ALGARROBO", giro: "Préstamos y créditos" };
 
 export type ItemRecibo = { cantidad: number; descripcion: string; importe: string };
 
-/** Fecha del pago en Lima como YYYY-MM-DD. */
-function fechaIsoLima(d: Date | string): string {
-  return new Date(d).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
-}
-
 /**
  * Recibo con formato de boleta: emisor, número, cliente, ítems (cuota y mora), op. gravada, IGV,
- * importe total, monto en letras y texto del QR. Lo usan la página y el PDF, así se ven iguales.
+ * importe total y monto en letras. Lo usan la página y el PDF, así se ven iguales.
  */
 export function reciboBoleta(d: DatosComprobante) {
   const montoC = Math.round(d.monto * 100);
@@ -97,14 +91,6 @@ export function reciboBoleta(d: DatosComprobante) {
     ],
     total: soles(totalC / 100),
     enLetras: montoEnLetras(totalC),
-    qr: [
-      EMISOR.nombre,
-      d.comprobante,
-      fechaIsoLima(d.pagadoEn),
-      `${d.tipoDoc} ${d.documento}`,
-      (igvC / 100).toFixed(2),
-      (totalC / 100).toFixed(2),
-    ].join("|"),
   };
 }
 
