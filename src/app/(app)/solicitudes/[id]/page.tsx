@@ -15,6 +15,8 @@ type Sol = {
   estado: string;
   monto: string;
   plazo_meses: number;
+  /** YYYY-MM-DD; null en solicitudes antiguas. */
+  fecha_registro: string | null;
   creada_en: Date;
   sol_telefono: string;
   sol_correo: string;
@@ -69,6 +71,7 @@ export default async function SolicitudDetalle({ params,
   try {
     const rows = await query<Sol>(
       `SELECT s.id, s.codigo, s.estado, s.monto, s.plazo_meses, s.creada_en,
+              to_char(s.fecha_registro, 'YYYY-MM-DD') AS fecha_registro,
               s.telefono AS sol_telefono, s.correo AS sol_correo,
               s.finalidad, s.observaciones,
               s.decidido_en, s.motivo_rechazo, u.nombre AS decisor,
@@ -124,6 +127,9 @@ export default async function SolicitudDetalle({ params,
         <dl className="detalle">
           <Dato t="Monto solicitado" v={soles(s.monto)} />
           <Dato t="Plazo" v={`${s.plazo_meses} ${s.plazo_meses === 1 ? "mes" : "meses"}`} />
+          {s.fecha_registro && (
+            <Dato t="Fecha de registro del préstamo" v={s.fecha_registro.split("-").reverse().join("/")} />
+          )}
           <Dato t="Teléfono (registrado en la solicitud)" v={s.sol_telefono} />
           <Dato t="Correo (registrado en la solicitud)" v={s.sol_correo} />
           <Dato t="Finalidad" v={s.finalidad ?? "—"} />

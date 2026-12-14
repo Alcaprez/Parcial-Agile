@@ -67,8 +67,10 @@ export async function decidirSolicitud(
         tasa_mensual: string | null;
         agencia_id: number;
         codigo: string;
+        fecha_registro: string | null;
       }>(
-        `SELECT estado, monto, plazo_meses, tasa_mensual, agencia_id, codigo
+        `SELECT estado, monto, plazo_meses, tasa_mensual, agencia_id, codigo,
+                to_char(fecha_registro, 'YYYY-MM-DD') AS fecha_registro
            FROM solicitudes WHERE id = $1 FOR UPDATE`,
         [solicitudId],
       );
@@ -112,7 +114,9 @@ export async function decidirSolicitud(
           "SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy",
         );
         const tasa = s[0].tasa_mensual !== null ? Number(s[0].tasa_mensual) : TASA_MENSUAL;
-        const cro = generarCronograma(Number(s[0].monto), s[0].plazo_meses, tasa, h[0].hoy);
+        // Las cuotas parten de la fecha de registro (libre); solicitudes antiguas sin ella, de hoy.
+        const base = s[0].fecha_registro ?? h[0].hoy;
+        const cro = generarCronograma(Number(s[0].monto), s[0].plazo_meses, tasa, base);
         await q(
           `INSERT INTO cuotas (solicitud_id, numero, vencimiento, capital, interes, total)
            SELECT $1, x.n, x.v, x.c, x.i, x.tot

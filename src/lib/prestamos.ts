@@ -1,4 +1,5 @@
 import { query } from "./db";
+import { aplicarJudicialAutomatico } from "./judicial";
 import {
   calcularDeuda,
   colorCuota,
@@ -129,6 +130,8 @@ const RANGO_COLOR_SQL = `CASE WHEN pe.id IS NULL THEN 6
                               ELSE 4 END`;
 
 export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<ResultadoLista> {
+  // Los que cumplieron un año sin pagar pasan solos a vía judicial antes de listar.
+  await aplicarJudicialAutomatico(query);
   const params: unknown[] = [];
   const p = (v: unknown) => {
     params.push(v);
@@ -365,6 +368,10 @@ export type PrestamoDetalle = {
   agenciaId: number;
   agencia: string;
   judicialEn: Date | null;
+  /** true = pasó solo a vía judicial (un año sin pagar). */
+  judicialAuto: boolean;
+  /** Fecha de registro del préstamo (YYYY-MM-DD); null en préstamos antiguos. */
+  fechaRegistro: string | null;
   estado: EstadoPrestamo;
   cliente: {
     id: number;
@@ -381,6 +388,7 @@ export type PrestamoDetalle = {
 };
 
 export async function obtenerPrestamo(id: number): Promise<PrestamoDetalle | null> {
+  await aplicarJudicialAutomatico(query, { solicitudId: id });
   const s = await query<{
     id: number;
     codigo: string;
@@ -391,6 +399,8 @@ export async function obtenerPrestamo(id: number): Promise<PrestamoDetalle | nul
     agencia_id: number;
     agencia: string;
     judicial_en: Date | null;
+    judicial_auto: boolean;
+    fecha_registro: string | null;
     cliente_id: number;
     cod_cliente: string;
     tipo: "persona" | "empresa";
@@ -401,6 +411,8 @@ export async function obtenerPrestamo(id: number): Promise<PrestamoDetalle | nul
   }>(
     `SELECT s.id, s.codigo, s.monto, s.plazo_meses, s.tasa_mensual, s.decidido_en,
             s.agencia_id, ag.nombre AS agencia, s.judicial_en,
+            (s.judicial_en IS NOT NULL AND s.judicial_por IS NULL) AS judicial_auto,
+            to_char(s.fecha_registro, 'YYYY-MM-DD') AS fecha_registro,
             c.id AS cliente_id, c.codigo AS cod_cliente, c.tipo,
             CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS nombre,
             c.dni, c.ruc, c.telefono
@@ -484,6 +496,8 @@ export async function obtenerPrestamo(id: number): Promise<PrestamoDetalle | nul
     agenciaId: r.agencia_id,
     agencia: r.agencia,
     judicialEn: r.judicial_en,
+    judicialAuto: r.judicial_auto,
+    fechaRegistro: r.fecha_registro,
     estado: estadoPrestamo({ judicial: r.judicial_en !== null, pagado, moroso }),
     cliente: {
       id: r.cliente_id,

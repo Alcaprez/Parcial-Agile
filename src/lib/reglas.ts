@@ -38,6 +38,8 @@ export function montoMinimoParaPlazo(plazo: number): number {
 export type SolicitudInput = {
   monto: string;
   plazo: string;
+  /** Fecha de registro del préstamo (YYYY-MM-DD): libre, puede ser de hace años. El cronograma parte de ella. */
+  fechaRegistro: string;
   finalidad: string;
   observaciones: string;
 };
@@ -45,9 +47,24 @@ export type SolicitudInput = {
 export const solicitudVacia: SolicitudInput = {
   monto: "",
   plazo: "",
+  fechaRegistro: "",
   finalidad: "",
   observaciones: "",
 };
+
+/**
+ * Fecha de registro → "YYYY-MM-DD" si es una fecha real del calendario, o null. No hay más límites:
+ * puede ser pasada (años atrás) o futura. Solo se exige año de 4 cifras (desde el 1000).
+ */
+export function parseFechaRegistro(s: string): string | null {
+  const t = s.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (!m) return null;
+  const [y, mes, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 1000 || mes < 1 || mes > 12 || d < 1) return null;
+  const ultimo = new Date(Date.UTC(y, mes, 0)).getUTCDate();
+  return d <= ultimo ? t : null;
+}
 
 export function parseMonto(s: string): number | null {
   const t = s.trim().replace(",", ".");
@@ -61,6 +78,7 @@ export function normalizarSolicitud(i: SolicitudInput): SolicitudInput {
   return {
     monto: t(i.monto),
     plazo: t(i.plazo),
+    fechaRegistro: t(i.fechaRegistro ?? ""),
     finalidad: t(i.finalidad),
     observaciones: i.observaciones.trim(),
   };
@@ -86,6 +104,9 @@ export function validarSolicitud(raw: SolicitudInput, disponible?: number): Erro
     e.plazo = `El plazo debe estar entre ${PLAZO_MINIMO} y ${PLAZO_MAXIMO} meses.`;
   else if (!e.monto && monto !== null && monto < montoMinimoParaPlazo(plazo))
     e.plazo = `Para ${plazo} meses el monto mínimo es ${soles(montoMinimoParaPlazo(plazo))} (al menos S/ 1 de capital por mes).`;
+
+  if (!i.fechaRegistro) e.fechaRegistro = "Indique la fecha de registro del préstamo.";
+  else if (parseFechaRegistro(i.fechaRegistro) === null) e.fechaRegistro = "Ingrese una fecha válida.";
 
   if (!i.finalidad) e.finalidad = "La finalidad del préstamo es obligatoria.";
   else if (i.finalidad.length < 5 || i.finalidad.length > 200)

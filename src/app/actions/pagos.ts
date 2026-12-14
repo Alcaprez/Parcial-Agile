@@ -11,8 +11,10 @@ import {
   cancelarPrestamoTx,
   cuotaEnJudicialTx,
   MENSAJE_JUDICIAL,
+  mensajeAntesDeRegistro,
   registrarPagoTx,
 } from "@/lib/pagos";
+import { aplicarJudicialAutomatico } from "@/lib/judicial";
 import { notificarPago } from "@/lib/correo";
 import {
   errorEfectivoRecibido,
@@ -142,6 +144,8 @@ export async function crearIntencionPago(datos: {
     };
   }
 
+  // Si el préstamo ya cumplió un año sin pagar, pasa a vía judicial antes de cobrar.
+  await aplicarJudicialAutomatico(query, { cuotaId: datos.cuotaId });
   const cuotas = await query<{
     id: number;
     total: string;
@@ -151,13 +155,15 @@ export async function crearIntencionPago(datos: {
     agencia_id: number;
     sol_estado: string;
     judicial: boolean;
+    fecha_registro: string | null;
     numero: number;
     codigo: string;
     correo: string;
   }>(
     `SELECT cu.id, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
             cu.estado, cu.solicitud_id, s.agencia_id, s.estado AS sol_estado,
-            s.judicial_en IS NOT NULL AS judicial, cu.numero, s.codigo, s.correo
+            s.judicial_en IS NOT NULL AS judicial, to_char(s.fecha_registro, 'YYYY-MM-DD') AS fecha_registro,
+            cu.numero, s.codigo, s.correo
      FROM cuotas cu
      JOIN solicitudes s ON s.id = cu.solicitud_id
      WHERE cu.id = $1`,
@@ -181,6 +187,9 @@ export async function crearIntencionPago(datos: {
       "SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy",
     )
   )[0].hoy;
+  if (cu.fecha_registro && hoy < cu.fecha_registro) {
+    return { ok: false as const, mensaje: mensajeAntesDeRegistro(cu.fecha_registro) };
+  }
 
   const prev = await query<{ fecha: string; monto: string }>(
     "SELECT to_char(fecha_pago, 'YYYY-MM-DD') AS fecha, monto FROM pagos WHERE cuota_id = $1 ORDER BY id",

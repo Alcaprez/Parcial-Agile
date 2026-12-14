@@ -6,7 +6,9 @@ import {
 } from "../src/lib/reglas.ts";
 import { generarCronograma } from "../src/lib/cronograma.ts";
 
-const sol = (monto: string, plazo: string) => ({ monto, plazo, finalidad: "Capital de trabajo", observaciones: "" });
+const sol = (monto: string, plazo: string) => ({
+  monto, plazo, fechaRegistro: "2026-12-14", finalidad: "Capital de trabajo", observaciones: "",
+});
 
 test("plazo: cualquier entero de 1 a 50 meses", () => {
   assert.equal(PLAZO_MINIMO, 1);
