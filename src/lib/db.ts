@@ -281,6 +281,29 @@ CREATE TABLE IF NOT EXISTS cierres_caja (
 );
 CREATE INDEX IF NOT EXISTS idx_cierres_agencia_fecha ON cierres_caja (agencia_id, fecha);
 
+-- Cada Yape avisado por NotiPagos, coincida o no con un cobro: ninguno se pierde.
+-- APLICADO = se registró como pago; SIN_ASIGNAR = espera que el administrador lo aplique;
+-- DESCARTADO = no era pago de un préstamo. "exceso" es lo que llegó de más y hay que devolver.
+CREATE TABLE IF NOT EXISTS avisos_yape (
+  id           SERIAL PRIMARY KEY,
+  referencia   TEXT NOT NULL UNIQUE,
+  monto        NUMERIC(12,2) NOT NULL CHECK (monto > 0),
+  remitente    TEXT,
+  fecha_pago   TIMESTAMPTZ,
+  recibido_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  estado       TEXT NOT NULL DEFAULT 'SIN_ASIGNAR'
+               CHECK (estado IN ('APLICADO','SIN_ASIGNAR','DESCARTADO')),
+  motivo       TEXT,
+  pago_id      INTEGER REFERENCES pagos(id),
+  exceso       NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (exceso >= 0),
+  resuelto_por INTEGER REFERENCES usuarios(id),
+  resuelto_en  TIMESTAMPTZ,
+  devuelto_por INTEGER REFERENCES usuarios(id),
+  devuelto_en  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_avisos_yape_estado ON avisos_yape (estado, recibido_en);
+CREATE INDEX IF NOT EXISTS idx_avisos_yape_pago ON avisos_yape (pago_id);
+
 CREATE INDEX IF NOT EXISTS idx_intenciones_pendientes
   ON intenciones_pago (estado, medio, monto, expira_en);
 `;

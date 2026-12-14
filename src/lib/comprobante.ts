@@ -12,6 +12,9 @@ type Fila = {
   medio: string;
   referencia: string | null;
   efectivo_recibido: string | null;
+  yape_recibido: string | null;
+  exceso: string | null;
+  exceso_devuelto_en: Date | null;
   fecha_pago: string;
   pagado_en: Date;
   correo_enviado_a: string | null;
@@ -47,13 +50,15 @@ export async function cargarComprobante(solicitudId: number, pagoId: number): Pr
             s.plazo_meses, s.codigo AS sol_codigo, s.agencia_id, ag.nombre AS agencia,
             CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS cliente,
             CASE WHEN c.tipo = 'persona' THEN 'DNI' ELSE 'RUC' END AS tipo_doc,
-            COALESCE(c.dni, c.ruc) AS documento, c.correo, u.nombre AS cajero
+            COALESCE(c.dni, c.ruc) AS documento, c.correo, u.nombre AS cajero,
+            ay.monto AS yape_recibido, ay.exceso, ay.devuelto_en AS exceso_devuelto_en
        FROM pagos p
        JOIN cuotas cu ON cu.id = p.cuota_id
        JOIN solicitudes s ON s.id = p.solicitud_id
        JOIN clientes c ON c.id = s.cliente_id
        JOIN agencias ag ON ag.id = p.agencia_id
        JOIN usuarios u ON u.id = p.registrado_por
+       LEFT JOIN avisos_yape ay ON ay.pago_id = p.id
       WHERE p.id = $1 AND p.solicitud_id = $2`,
     [pagoId, solicitudId],
   );
@@ -97,6 +102,9 @@ export async function cargarComprobante(solicitudId: number, pagoId: number): Pr
       medio: f.medio,
       referencia: f.referencia,
       efectivoRecibido: f.efectivo_recibido === null ? null : Number(f.efectivo_recibido),
+      yapeRecibido: f.yape_recibido === null ? null : Number(f.yape_recibido),
+      exceso: Number(f.exceso ?? 0),
+      excesoDevueltoEn: f.exceso_devuelto_en,
       saldoDespues: d.deuda,
       cuotaCancelada,
       mora: cuotaCancelada ? null : moraTrasPago(d, f.fecha_pago),
