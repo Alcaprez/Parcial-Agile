@@ -1,0 +1,47 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { planCancelacion } from "../src/lib/cancelacion.ts";
+
+const HOY = "2026-12-14";
+
+test("pagar todo: cuota vencida con mora + cuotas futuras con su interés completo", () => {
+  const plan = planCancelacion(
+    [
+      // Vencida hace 10 días: 1 % diario simple sobre 3.69 → 0.37 de mora.
+      { id: 1, numero: 1, total: 3.69, vencimiento: "2026-12-04", pagos: [] },
+      { id: 2, numero: 2, total: 3.69, vencimiento: "2027-01-04", pagos: [] },
+      { id: 3, numero: 3, total: 3.7, vencimiento: "2027-02-04", pagos: [] },
+    ],
+    HOY,
+  );
+  assert.deepEqual(plan, [
+    { id: 1, numero: 1, deudaC: 406 },
+    { id: 2, numero: 2, deudaC: 369 },
+    { id: 3, numero: 3, deudaC: 370 },
+  ]);
+  assert.equal(plan.reduce((a, c) => a + c.deudaC, 0), 1145);
+});
+
+test("pagar todo: respeta lo ya abonado y omite cuotas ya cubiertas", () => {
+  const plan = planCancelacion(
+    [
+      { id: 2, numero: 2, total: 3.69, vencimiento: "2027-01-04", pagos: [{ fecha: "2026-12-10", monto: 1 }] },
+      { id: 1, numero: 1, total: 3.69, vencimiento: "2026-12-04", pagos: [{ fecha: "2026-12-04", monto: 3.69 }] },
+    ],
+    HOY,
+  );
+  // La cuota 1 ya se pagó completa a tiempo; la 2 debe solo su saldo (sin mora, aún no vence).
+  assert.deepEqual(plan, [{ id: 2, numero: 2, deudaC: 269 }]);
+});
+
+test("pagar todo: va en orden de cuota aunque lleguen desordenadas", () => {
+  const plan = planCancelacion(
+    [
+      { id: 9, numero: 3, total: 5, vencimiento: "2027-03-01", pagos: [] },
+      { id: 7, numero: 1, total: 5, vencimiento: "2027-01-01", pagos: [] },
+      { id: 8, numero: 2, total: 5, vencimiento: "2027-02-01", pagos: [] },
+    ],
+    HOY,
+  );
+  assert.deepEqual(plan.map((c) => c.numero), [1, 2, 3]);
+});

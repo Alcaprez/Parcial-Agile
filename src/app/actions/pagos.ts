@@ -6,7 +6,7 @@ import { after } from "next/server";
 import QRCode from "qrcode";
 import { query, withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
-import { registrarPagoTx } from "@/lib/pagos";
+import { CancelacionFallida, cancelarPrestamoTx, registrarPagoTx } from "@/lib/pagos";
 import { notificarPago } from "@/lib/correo";
 import {
   errorEfectivoRecibido,
@@ -248,4 +248,56 @@ export async function crearIntencionPago(datos: {
     claveIdempotencia: clave,
     cuentaBanco: process.env.CUENTA_BANCARIA_INFO ?? "Cuenta bancaria no configurada",
   };
+}
+export type CancelacionResultado = { ok: false; mensaje: string; errores?: ErroresPago } | undefined;
+
+/**
+ * "Pagar todo el préstamo" en efectivo: registra un pago por cada cuota pendiente (mora e interés
+ * incluidos) en una sola transacción y lleva al resumen de la cancelación.
+ */
+export async function cancelarPrestamo(
+  solicitudId: number,
+  totalVisto: string,
+  recibido: string,
+  clave: string,
+): Promise<CancelacionResultado> {
+  const user = await usuarioActual();
+  if (!user) redirect("/login");
+  if (!CLAVE_RE.test(String(clave))) return { ok: false, mensaje: "Solicitud no válida. Recargue la página." };
+  const totalC = parseMontoCentimos(String(totalVisto ?? ""));
+  if (totalC === null) return { ok: false, mensaje: "Total no válido. Recargue la página." };
+  const error = errorEfectivoRecibido(String(recibido ?? ""), String(totalVisto ?? ""));
+  if (error) return { ok: false, mensaje: error, errores: { montoRecibido: error } };
+  const recibidoC = String(recibido ?? "").trim() ? parseMontoCentimos(String(recibido)) : null;
+
+  let destino: string;
+  try {
+    const r = await withTransaction((q) =>
+      cancelarPrestamoTx(
+        q,
+        { id: user.id, rol: user.rol, agenciaId: user.agenciaId },
+        Number(solicitudId),
+        totalC,
+        clave,
+        recibidoC,
+      ),
+    );
+    if (!r.ok) return r;
+    const recibidoParam = recibidoC !== null ? `&recibido=${(recibidoC / 100).toFixed(2)}` : "";
+    destino = `/prestamos/${r.solicitudId}/cancelacion?pagos=${r.pagoIds.join(",")}${recibidoParam}`;
+    if (!r.repetido) {
+      const ids = r.pagoIds;
+      after(async () => {
+        for (const id of ids) await notificarPago(id);
+      });
+    }
+  } catch (err) {
+    if (err instanceof CancelacionFallida) return { ok: false, mensaje: `No se registró ningún pago. ${err.message}` };
+    console.error("cancelarPrestamo:", err);
+    return {
+      ok: false,
+      mensaje: "No se pudo registrar por un error del sistema. Verifique si ya quedó registrado antes de reintentar.",
+    };
+  }
+  redirect(destino);
 }
