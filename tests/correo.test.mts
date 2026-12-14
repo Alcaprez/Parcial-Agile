@@ -43,3 +43,11 @@ test("correo: Gmail usa su propia cuenta como remitente y el puerto 465", () => 
     remitente: "yo@gmail.com",
   });
 });
+
+test("enviar a otro correo: se valida igual que el registrado", () => {
+  assert.equal(correoValido("otro.destino@hotmail.com"), true);
+  assert.equal(correoValido(""), false);
+  assert.equal(correoValido("otro@"), false);
+  assert.equal(correoValido("a@b.c"), false);
+  assert.equal(correoValido("uno@gmail.com; dos@gmail.com"), false);
+});

@@ -12,11 +12,12 @@ export type ResultadoCorreoPago =
   | { ok: false; motivo: "no_configurado" | "sin_correo" | "error"; mensaje: string };
 
 /**
- * Envía al cliente el correo de un pago ya registrado (con el comprobante en PDF) y guarda a quién
- * y cuándo se envió. Nunca lanza error: devuelve el resultado para que quien llama decida qué mostrar.
+ * Envía el correo de un pago ya registrado (con el comprobante en PDF) y guarda a quién y cuándo se
+ * envió. Va al correo registrado del cliente o, si se indica `otroCorreo`, a esa dirección (sin cambiar
+ * la ficha del cliente). Nunca lanza error: devuelve el resultado para que quien llama decida qué mostrar.
  * Opcionales: CORREO_AVISO (copia oculta para la sucursal) y APP_URL / FLOW_APP_URL (enlace al comprobante).
  */
-export async function enviarCorreoPago(pagoId: number): Promise<ResultadoCorreoPago> {
+export async function enviarCorreoPago(pagoId: number, otroCorreo?: string): Promise<ResultadoCorreoPago> {
   try {
     const config = leerConfigSmtp(process.env);
     if (!config) {
@@ -29,12 +30,15 @@ export async function enviarCorreoPago(pagoId: number): Promise<ResultadoCorreoP
 
     const c = await cargarComprobante(pagoId);
     if (!c) return { ok: false, motivo: "error", mensaje: "El comprobante no existe." };
-    const correo = c.correo.trim();
+    const aOtro = otroCorreo !== undefined;
+    const correo = (aOtro ? otroCorreo : c.correo).trim();
     if (!correoValido(correo)) {
       return {
         ok: false,
         motivo: "sin_correo",
-        mensaje: "El correo registrado del cliente no es válido. Actualícelo en la ficha del cliente.",
+        mensaje: aOtro
+          ? "Ingrese un correo válido (por ejemplo, nombre@gmail.com)."
+          : "El correo registrado del cliente no es válido. Envíelo a otro correo o actualícelo en la ficha del cliente.",
       };
     }
 
