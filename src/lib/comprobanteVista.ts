@@ -1,0 +1,83 @@
+// Contenido del comprobante (sin base de datos), compartido por la pantalla y el correo:
+// así lo que el cliente recibe por correo es exactamente lo que el cajero ve e imprime.
+import { fechaCorta } from "./etiquetasCobranza.ts";
+import { fechaLima, soles } from "./formato.ts";
+import type { MoraTrasPago } from "./mora.ts";
+import { ETIQUETA_MEDIO } from "./pagoValidacion.ts";
+
+export type DatosComprobante = {
+  comprobante: string;
+  pagadoEn: Date | string;
+  agencia: string;
+  cliente: string;
+  tipoDoc: string;
+  documento: string;
+  prestamo: string;
+  cuota: number;
+  plazoMeses: number;
+  vencimiento: string;
+  moraAplicada: number;
+  cuotaAplicada: number;
+  monto: number;
+  medio: string;
+  referencia: string | null;
+  efectivoRecibido: number | null;
+  saldoDespues: number;
+  cuotaCancelada: boolean;
+  mora: MoraTrasPago;
+  cajero: string;
+};
+
+export type FilaComprobante =
+  | { tipo: "dato" | "total"; etiqueta: string; valor: string }
+  | { tipo: "nota"; texto: string };
+
+export const NOTA_LEGAL = "Constancia interna de pago; no reemplaza un comprobante electrónico de SUNAT.";
+
+export function encabezado(d: DatosComprobante) {
+  return {
+    sucursal: `Comprobante de pago de cuota · Sucursal ${d.agencia}`,
+    fecha: fechaLima(d.pagadoEn),
+    detalle: [
+      { etiqueta: "Cliente", valor: d.cliente },
+      { etiqueta: d.tipoDoc, valor: d.documento },
+      { etiqueta: "Préstamo", valor: d.prestamo },
+      { etiqueta: "Cuota", valor: `${d.cuota} de ${d.plazoMeses} · vence ${fechaCorta(d.vencimiento)}` },
+    ],
+  };
+}
+
+export function filasComprobante(d: DatosComprobante): FilaComprobante[] {
+  const filas: FilaComprobante[] = [
+    { tipo: "dato", etiqueta: "Mora cobrada", valor: soles(d.moraAplicada) },
+    { tipo: "dato", etiqueta: "Abono a la cuota", valor: soles(d.cuotaAplicada) },
+    { tipo: "total", etiqueta: "TOTAL PAGADO", valor: soles(d.monto) },
+    {
+      tipo: "dato",
+      etiqueta: "Medio de pago",
+      valor: `${ETIQUETA_MEDIO[d.medio] ?? d.medio}${d.referencia ? ` · op. ${d.referencia}` : ""}`,
+    },
+  ];
+  if (d.medio === "efectivo" && d.efectivoRecibido !== null) {
+    const vuelto = (Math.round(d.efectivoRecibido * 100) - Math.round(d.monto * 100)) / 100;
+    filas.push(
+      { tipo: "dato", etiqueta: "Efectivo recibido", valor: soles(d.efectivoRecibido) },
+      { tipo: "dato", etiqueta: "Vuelto entregado", valor: soles(vuelto) },
+    );
+  }
+  filas.push(
+    d.cuotaCancelada
+      ? { tipo: "dato", etiqueta: "Estado de la cuota", valor: "CANCELADA" }
+      : { tipo: "dato", etiqueta: "Saldo pendiente de la cuota", valor: soles(d.saldoDespues) },
+  );
+  if (d.mora) {
+    filas.push({
+      tipo: "nota",
+      texto:
+        d.mora.tipo === "detenida"
+          ? `Amortización: mora detenida hasta el ${fechaCorta(d.mora.hasta)}; se reanuda el ${fechaCorta(d.mora.reanuda)} al 1 % diario sobre ${soles(d.mora.saldo)}.`
+          : "La mora sigue corriendo al 1 % diario sobre el saldo de la cuota.",
+    });
+  }
+  return filas;
+}
