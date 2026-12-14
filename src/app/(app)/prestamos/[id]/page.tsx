@@ -55,7 +55,13 @@ export default async function PrestamoDetalleHtml({
   const datosPagarTodo = {
     solicitudId: p.id,
     total: p.totalDeuda,
-    cuotas: pendientes.map((c) => ({ numero: c.numero, mora: c.deuda.mora, saldo: c.deuda.saldo, deuda: c.deuda.deuda })),
+    cuotas: pendientes.map((c) => ({
+      numero: c.numero,
+      capital: c.capital,
+      mora: c.deuda.mora,
+      saldo: c.deuda.saldo,
+      deuda: c.deuda.deuda,
+    })),
   };
   const puedeJudicial = user.rol === "administrador" && user.agenciaId === p.agenciaId && hayMora && !p.judicialEn;
 
