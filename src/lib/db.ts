@@ -303,12 +303,22 @@ CREATE TABLE IF NOT EXISTS avisos_yape (
 );
 CREATE INDEX IF NOT EXISTS idx_avisos_yape_estado ON avisos_yape (estado, recibido_en);
 CREATE INDEX IF NOT EXISTS idx_avisos_yape_pago ON avisos_yape (pago_id);
--- Cómo se devolvió el exceso: medio, número de operación (Yape o transferencia) y una nota.
--- Si fue en efectivo, el dinero salió de la caja de quien lo devolvió ese día.
+-- Devolución del exceso en tres pasos: el cajero que cobró la solicita (con el medio),
+-- el administrador de la sucursal o el dueño la aprueba (o la rechaza con motivo y vuelve a
+-- quedar por solicitar), y el mismo cajero devuelve el dinero y la registra. Si fue en efectivo,
+-- salió de su caja el día devuelto_fecha.
 ALTER TABLE avisos_yape
+  ADD COLUMN IF NOT EXISTS solicitado_por      INTEGER REFERENCES usuarios(id),
+  ADD COLUMN IF NOT EXISTS solicitado_en       TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS solicitado_medio    TEXT CHECK (solicitado_medio IN ('yape','transferencia','efectivo')),
+  ADD COLUMN IF NOT EXISTS solicitado_nota     TEXT,
+  ADD COLUMN IF NOT EXISTS aprobado_por        INTEGER REFERENCES usuarios(id),
+  ADD COLUMN IF NOT EXISTS aprobado_en         TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS rechazo_motivo      TEXT,
+  ADD COLUMN IF NOT EXISTS rechazado_por       INTEGER REFERENCES usuarios(id),
+  ADD COLUMN IF NOT EXISTS rechazado_en        TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS devuelto_medio      TEXT CHECK (devuelto_medio IN ('yape','transferencia','efectivo')),
   ADD COLUMN IF NOT EXISTS devuelto_referencia TEXT,
-  ADD COLUMN IF NOT EXISTS devuelto_nota       TEXT,
   ADD COLUMN IF NOT EXISTS devuelto_fecha      DATE;
 CREATE INDEX IF NOT EXISTS idx_avisos_yape_devuelto_caja ON avisos_yape (devuelto_por, devuelto_fecha)
   WHERE devuelto_medio = 'efectivo';
