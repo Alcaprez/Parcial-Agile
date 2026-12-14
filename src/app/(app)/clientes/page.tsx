@@ -2,6 +2,7 @@ import Link from "next/link";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import BuscadorClientes from "@/components/BuscadorClientes";
 import { buscarClientes, type ClienteFila } from "@/lib/clientes";
+import { estiloEstadoCliente } from "@/lib/estadoCliente";
 import { parseConsulta } from "@/lib/consulta";
 import { usuarioActual } from "@/lib/session";
 
@@ -86,7 +87,7 @@ export default async function ClientesPage({
                   <td>{f.telefono}</td>
 <td>{f.agencia}</td>
 <td>
-  <span className="badge">
+  <span className="badge" style={estiloEstadoCliente(f.estado)}>
     {f.estado}
   </span>
 </td>

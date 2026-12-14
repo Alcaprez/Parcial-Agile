@@ -46,6 +46,7 @@ export async function enviarCorreoPago(pagoId: number): Promise<ResultadoCorreoP
       agencia: c.agencia,
       cuotaNumero: c.numeroCuota,
       monto: c.monto,
+      igv: c.igv ?? 0,
       mora: c.moraCobrada,
       cuotaAplicada: c.abonoCuota,
       medio: c.medio,

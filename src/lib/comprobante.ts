@@ -8,6 +8,7 @@ type Fila = {
   id: number;
   comprobante: string;
   monto: string;
+  igv: string;
   mora_aplicada: string;
   cuota_aplicada: string;
   medio: string;
@@ -47,7 +48,7 @@ export type ComprobanteCargado = {
 
 export async function cargarComprobante(solicitudId: number, pagoId: number): Promise<ComprobanteCargado | null> {
   const rows = await query<Fila>(
-    `SELECT p.id, p.comprobante, p.monto, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia, p.efectivo_recibido,
+    `SELECT p.id, p.comprobante, p.monto, COALESCE(ip.igv, 0) AS igv, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia, p.efectivo_recibido,
             to_char(p.fecha_pago, 'YYYY-MM-DD') AS fecha_pago, p.pagado_en, p.correo_enviado_a, p.correo_enviado_en,
             cu.id AS cuota_id, cu.numero, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
             s.plazo_meses, s.codigo AS sol_codigo, s.agencia_id, ag.nombre AS agencia,
@@ -62,6 +63,7 @@ export async function cargarComprobante(solicitudId: number, pagoId: number): Pr
        JOIN clientes c ON c.id = s.cliente_id
        JOIN agencias ag ON ag.id = p.agencia_id
        JOIN usuarios u ON u.id = p.registrado_por
+       LEFT JOIN intenciones_pago ip ON ip.clave_idempotencia = p.clave
        LEFT JOIN avisos_yape ay ON ay.pago_id = p.id
       WHERE p.id = $1 AND p.solicitud_id = $2`,
     [pagoId, solicitudId],
@@ -103,6 +105,7 @@ export async function cargarComprobante(solicitudId: number, pagoId: number): Pr
       moraAplicada: Number(f.mora_aplicada),
       cuotaAplicada: Number(f.cuota_aplicada),
       monto: Number(f.monto),
+      igv: Number(f.igv),
       medio: f.medio,
       referencia: f.referencia,
       efectivoRecibido: f.efectivo_recibido === null ? null : Number(f.efectivo_recibido),

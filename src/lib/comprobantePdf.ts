@@ -2,6 +2,7 @@
 // del comprobante. JS puro (pdf-lib): funciona en Vercel y en `npm test`.
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 import type { DatosComprobante } from "./comprobantePago";
+import { IGV_ETIQUETA } from "./igv.ts";
 
 const NOMBRE_MEDIO = { efectivo: "Efectivo", yape: "Yape", transferencia: "Transferencia" } as const;
 
@@ -97,7 +98,9 @@ export async function armarPdfPago(d: DatosComprobante): Promise<Uint8Array> {
   };
   fila("Mora cobrada", soles(d.moraCobrada));
   fila("Abono a la cuota", soles(d.abonoCuota));
-  fila("TOTAL PAGADO", soles(d.monto), true);
+  const igv = d.igv ?? 0;
+  if (igv > 0) fila(IGV_ETIQUETA, soles(igv));
+  fila("TOTAL PAGADO", soles((Math.round(d.monto * 100) + Math.round(igv * 100)) / 100), true);
   fila("Medio de pago", `${NOMBRE_MEDIO[d.medio]}${d.referencia ? ` · op. ${d.referencia}` : ""}`);
   if (d.medio === "efectivo" && d.efectivoRecibido !== null) {
     fila("Efectivo recibido", soles(d.efectivoRecibido));

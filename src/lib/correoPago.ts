@@ -7,6 +7,8 @@ export type DatosCorreoPago = {
   agencia: string;
   cuotaNumero: number;
   monto: number;
+  /** IGV (18 %) cobrado aparte con Flow; 0 o ausente si no hubo. */
+  igv?: number;
   mora: number;
   cuotaAplicada: number;
   medio: "efectivo" | "yape" | "transferencia";
@@ -48,11 +50,12 @@ export function armarCorreoPago(d: DatosCorreoPago): CorreoArmado {
   if (d.referencia) filas.push(["N.º de operación", d.referencia]);
   filas.push(
     ["Fecha y hora", fechaLima(d.pagadoEn)],
-    ["Monto pagado", soles(d.monto)],
+    ["Monto pagado", soles((Math.round(d.monto * 100) + Math.round((d.igv ?? 0) * 100)) / 100)],
     ["  · aplicado a mora", soles(d.mora)],
     ["  · aplicado a la cuota", soles(d.cuotaAplicada)],
-    ["Saldo pendiente de la cuota", d.cuotaPagada ? "Cuota pagada" : soles(d.saldoCuota)],
   );
+  if (d.igv && d.igv > 0) filas.push(["  · IGV (18 %)", soles(d.igv)]);
+  filas.push(["Saldo pendiente de la cuota", d.cuotaPagada ? "Cuota pagada" : soles(d.saldoCuota)]);
   if ((d.exceso ?? 0) > 0 && d.yapeRecibido != null) {
     filas.push(["Yape recibido", soles(d.yapeRecibido)], ["Monto enviado de más (te lo devolvemos)", soles(d.exceso ?? 0)]);
   }

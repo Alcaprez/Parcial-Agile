@@ -4,6 +4,7 @@ import { fechaCorta } from "./etiquetasCobranza.ts";
 import { fechaLima, soles } from "./formato.ts";
 import type { MoraTrasPago } from "./mora.ts";
 import { ETIQUETA_MEDIO } from "./pagoValidacion.ts";
+import { IGV_ETIQUETA } from "./igv.ts";
 
 export type DatosComprobante = {
   comprobante: string;
@@ -19,6 +20,8 @@ export type DatosComprobante = {
   moraAplicada: number;
   cuotaAplicada: number;
   monto: number;
+  /** IGV (18 %) cobrado aparte con Flow; 0 si no hubo. No se aplica a la cuota. */
+  igv?: number;
   medio: string;
   referencia: string | null;
   efectivoRecibido: number | null;
@@ -58,7 +61,10 @@ export function filasComprobante(d: DatosComprobante): FilaComprobante[] {
   const filas: FilaComprobante[] = [
     { tipo: "dato", etiqueta: "Mora cobrada", valor: soles(d.moraAplicada) },
     { tipo: "dato", etiqueta: "Abono a la cuota", valor: soles(d.cuotaAplicada) },
-    { tipo: "total", etiqueta: "TOTAL PAGADO", valor: soles(d.monto) },
+    ...((d.igv ?? 0) > 0
+      ? [{ tipo: "dato" as const, etiqueta: IGV_ETIQUETA, valor: soles(d.igv ?? 0) }]
+      : []),
+    { tipo: "total", etiqueta: "TOTAL PAGADO", valor: soles((Math.round(d.monto * 100) + Math.round((d.igv ?? 0) * 100)) / 100) },
     {
       tipo: "dato",
       etiqueta: "Medio de pago",

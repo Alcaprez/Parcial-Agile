@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { query } from "@/lib/db";
 import { ESTADO_CLIENTE_SQL } from "@/lib/clientes";
+import { estiloEstadoCliente } from "@/lib/estadoCliente";
 import { usuarioActual } from "@/lib/session";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import ContactoForm from "./ContactoForm";
@@ -92,18 +93,7 @@ export default async function ClienteDetalle({
         <span
           className="badge"
           style={{
-            background:
-              c.estado === "En Orden"
-                ? "#d1fae5"
-                : c.estado === "Moroso"
-                ? "#ffedd5"
-                : "#fee2e2",
-            color:
-              c.estado === "En Orden"
-                ? "#065f46"
-                : c.estado === "Moroso"
-                ? "#9a3412"
-                : "#991b1b",
+            ...estiloEstadoCliente(c.estado),
             fontSize: 13,
             padding: "4px 14px",
           }}
@@ -192,4 +182,4 @@ export default async function ClienteDetalle({
       </div>
     </>
   );
-}
+}

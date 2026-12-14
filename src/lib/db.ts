@@ -263,6 +263,8 @@ CREATE TABLE IF NOT EXISTS intenciones_pago (
   expira_en TIMESTAMPTZ NOT NULL,
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- IGV (18 %) que se suma al cobro con Flow. 0 en los demás medios. El pago registra solo el monto (sin IGV).
+ALTER TABLE intenciones_pago ADD COLUMN IF NOT EXISTS igv NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (igv >= 0);
 
 -- Cierre de caja diario: lo que contó quien cobró en efectivo frente a lo que registró.
 CREATE TABLE IF NOT EXISTS cierres_caja (
