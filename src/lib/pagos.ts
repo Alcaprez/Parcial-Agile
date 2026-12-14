@@ -9,7 +9,7 @@ import {
 } from "./pagoValidacion";
 import { puedeCobrar, type UsuarioLista } from "./prestamos";
 import { bloquearCaja, cajaCerrada } from "./caja";
-import { planCancelacion } from "./cancelacion";
+import { elegirCuotas, planCancelacion } from "./cancelacion";
 import { igvDe } from "./igv";
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
@@ -260,12 +260,14 @@ export type Cancelacion =
 export class CancelacionFallida extends Error {}
 
 /**
- * Cancela todo el préstamo en efectivo: paga cada cuota pendiente, en orden, por su deuda de hoy
+ * Paga en efectivo varias cuotas (o todo el préstamo): las `cantidad` cuotas pendientes más antiguas,
+ * en orden, cada una por su deuda de hoy
  * (mora + saldo; las cuotas que aún no vencen, con su interés completo). Usa registrarPagoTx para cada
  * cuota, así valen las mismas reglas que en un cobro normal; si una falla, se lanza CancelacionFallida
  * y la transacción no deja ningún pago a medias.
  * - `totalVistoC`: lo que vio quien cobra. Si la deuda cambió (pasó la medianoche, otro cobro), no se cobra.
  * - `clave`: cada cuota usa `${clave}-${numero}`; un reenvío devuelve los pagos ya hechos.
+ * - `cantidad`: cuántas cuotas pagar, de 1 a las pendientes; null = todas (cancelar el préstamo).
  */
 export async function cancelarPrestamoTx(
   q: Q,
@@ -274,6 +276,7 @@ export async function cancelarPrestamoTx(
   totalVistoC: number,
   clave: string,
   efectivoRecibidoC: number | null,
+  cantidad: number | null = null,
 ): Promise<Cancelacion> {
   if (!Number.isInteger(solicitudId) || solicitudId <= 0) return { ok: false, mensaje: "Préstamo no válido." };
 
@@ -312,7 +315,15 @@ export async function cancelarPrestamoTx(
     );
     conPagos.push({ ...cu, total: Number(cu.total), pagos: prev.map((p) => ({ fecha: p.fecha, monto: Number(p.monto) })) });
   }
-  const plan = planCancelacion(conPagos, hoy);
+  const completo = planCancelacion(conPagos, hoy);
+  const eleccion = elegirCuotas(completo, cantidad ?? completo.length);
+  if (!eleccion.ok) {
+    return {
+      ok: false,
+      mensaje: completo.length === 0 ? eleccion.mensaje : `${eleccion.mensaje} Recargue la página si cambió la deuda.`,
+    };
+  }
+  const plan = eleccion.cuotas;
   const totalC = plan.reduce((a, c) => a + c.deudaC, 0);
   // Cada cuota lleva su IGV (18 %), igual que en un cobro normal.
   const igvTotalC = plan.reduce((a, c) => a + igvDe(c.deudaC), 0);

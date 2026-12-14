@@ -28,3 +28,24 @@ export function planCancelacion(
     }))
     .filter((c) => c.deudaC > 0);
 }
+
+/**
+ * Elige las primeras `cantidad` cuotas del plan (siempre las más antiguas: no se puede saltar una
+ * cuota). `cantidad` debe ser un entero entre 1 y el número de cuotas pendientes.
+ */
+export function elegirCuotas<T>(
+  plan: T[],
+  cantidad: number,
+): { ok: true; cuotas: T[] } | { ok: false; mensaje: string } {
+  if (plan.length === 0) return { ok: false, mensaje: "Este préstamo ya está pagado." };
+  if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > plan.length) {
+    return {
+      ok: false,
+      mensaje:
+        plan.length === 1
+          ? "Solo queda 1 cuota pendiente."
+          : `Elija entre 1 y ${plan.length} cuotas.`,
+    };
+  }
+  return { ok: true, cuotas: plan.slice(0, cantidad) };
+}

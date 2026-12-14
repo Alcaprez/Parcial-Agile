@@ -31,7 +31,10 @@ type Cabecera = {
   pendientes: number;
 };
 
-/** Resumen de "Pagar todo el préstamo": una línea por comprobante de cuota y el total cobrado. */
+/**
+ * Resumen de "Pagar todo el préstamo" (todas las cuotas o las que se eligieron): una línea por
+ * comprobante de cuota y el total cobrado.
+ */
 export default async function CancelacionPage({
   params,
   searchParams,
@@ -108,7 +111,10 @@ export default async function CancelacionPage({
           <div>
             <h1>ALGARROBO</h1>
             <div className="ayuda" style={{ color: "var(--muted)" }}>
-              Cancelación del préstamo · Sucursal {cab.agencia}
+              {cancelado
+                ? "Cancelación del préstamo"
+                : `Pago de ${filas.length === 1 ? "1 cuota" : `${filas.length} cuotas`}`}{" "}
+              · Sucursal {cab.agencia}
             </div>
           </div>
           <div style={{ textAlign: "right" }}>
@@ -181,7 +187,13 @@ export default async function CancelacionPage({
                 Estado del préstamo
               </td>
               <td>
-                <strong>{cancelado ? "CANCELADO" : `Quedan ${cab.pendientes} cuotas`}</strong>
+                <strong>
+                  {cancelado
+                    ? "CANCELADO"
+                    : cab.pendientes === 1
+                      ? "Queda 1 cuota"
+                      : `Quedan ${cab.pendientes} cuotas`}
+                </strong>
               </td>
             </tr>
           </tbody>

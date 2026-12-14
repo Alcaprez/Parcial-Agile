@@ -266,14 +266,15 @@ export async function crearIntencionPago(datos: {
 export type CancelacionResultado = { ok: false; mensaje: string; errores?: ErroresPago } | undefined;
 
 /**
- * "Pagar todo el préstamo" en efectivo: registra un pago por cada cuota pendiente (mora e interés
- * incluidos) en una sola transacción y lleva al resumen de la cancelación.
+ * "Pagar todo el préstamo" en efectivo: registra un pago por cada cuota elegida (las `cantidad` más
+ * antiguas, con mora e interés) en una sola transacción y lleva al resumen. Sin `cantidad`, paga todas.
  */
 export async function cancelarPrestamo(
   solicitudId: number,
   totalVisto: string,
   recibido: string,
   clave: string,
+  cantidad?: number,
 ): Promise<CancelacionResultado> {
   const user = await usuarioActual();
   if (!user) redirect("/login");
@@ -283,6 +284,11 @@ export async function cancelarPrestamo(
   const error = errorEfectivoRecibido(String(recibido ?? ""), String(totalVisto ?? ""));
   if (error) return { ok: false, mensaje: error, errores: { montoRecibido: error } };
   const recibidoC = String(recibido ?? "").trim() ? parseMontoCentimos(String(recibido)) : null;
+  // Llega del navegador: se valida aquí y de nuevo contra las cuotas pendientes reales.
+  const n = cantidad === undefined || cantidad === null ? null : Number(cantidad);
+  if (n !== null && (!Number.isInteger(n) || n < 1)) {
+    return { ok: false, mensaje: "Cantidad de cuotas no válida. Recargue la página." };
+  }
 
   let destino: string;
   try {
@@ -294,6 +300,7 @@ export async function cancelarPrestamo(
         totalC,
         clave,
         recibidoC,
+        n,
       ),
     );
     if (!r.ok) return r;
