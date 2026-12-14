@@ -283,6 +283,67 @@ CREATE TABLE IF NOT EXISTS cierres_caja (
 );
 CREATE INDEX IF NOT EXISTS idx_cierres_agencia_fecha ON cierres_caja (agencia_id, fecha);
 
+-- Cada Yape avisado por NotiPagos, coincida o no con un cobro: ninguno se pierde.
+-- APLICADO = se registró como pago; SIN_ASIGNAR = espera que el administrador lo aplique;
+-- DESCARTADO = no era pago de un préstamo. "exceso" es lo que llegó de más y hay que devolver.
+CREATE TABLE IF NOT EXISTS avisos_yape (
+  id           SERIAL PRIMARY KEY,
+  referencia   TEXT NOT NULL UNIQUE,
+  monto        NUMERIC(12,2) NOT NULL CHECK (monto > 0),
+  remitente    TEXT,
+  fecha_pago   TIMESTAMPTZ,
+  recibido_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  estado       TEXT NOT NULL DEFAULT 'SIN_ASIGNAR'
+               CHECK (estado IN ('APLICADO','SIN_ASIGNAR','DESCARTADO')),
+  motivo       TEXT,
+  pago_id      INTEGER REFERENCES pagos(id),
+  exceso       NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (exceso >= 0),
+  resuelto_por INTEGER REFERENCES usuarios(id),
+  resuelto_en  TIMESTAMPTZ,
+  devuelto_por INTEGER REFERENCES usuarios(id),
+  devuelto_en  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_avisos_yape_estado ON avisos_yape (estado, recibido_en);
+CREATE INDEX IF NOT EXISTS idx_avisos_yape_pago ON avisos_yape (pago_id);
+-- Devolución del exceso en tres pasos: el cajero que cobró la solicita (con el medio),
+-- el administrador de la sucursal o el dueño la aprueba (o la rechaza con motivo y vuelve a
+-- quedar por solicitar), y el mismo cajero devuelve el dinero y la registra. Si fue en efectivo,
+-- salió de su caja el día devuelto_fecha.
+ALTER TABLE avisos_yape
+  ADD COLUMN IF NOT EXISTS solicitado_por      INTEGER REFERENCES usuarios(id),
+  ADD COLUMN IF NOT EXISTS solicitado_en       TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS solicitado_medio    TEXT CHECK (solicitado_medio IN ('yape','transferencia','efectivo')),
+  ADD COLUMN IF NOT EXISTS solicitado_nota     TEXT,
+  ADD COLUMN IF NOT EXISTS aprobado_por        INTEGER REFERENCES usuarios(id),
+  ADD COLUMN IF NOT EXISTS aprobado_en         TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS rechazo_motivo      TEXT,
+  ADD COLUMN IF NOT EXISTS rechazado_por       INTEGER REFERENCES usuarios(id),
+  ADD COLUMN IF NOT EXISTS rechazado_en        TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS devuelto_medio      TEXT CHECK (devuelto_medio IN ('yape','transferencia','efectivo')),
+  ADD COLUMN IF NOT EXISTS devuelto_referencia TEXT,
+  ADD COLUMN IF NOT EXISTS devuelto_fecha      DATE;
+-- Constancias de transferencia que el cliente reenvía al correo del negocio. No son pagos: una
+-- constancia reenviada se puede falsificar, así que el administrador la compara con su banco y recién
+-- al aprobarla se registra el pago. POR_VERIFICAR → APROBADA (con pago) o RECHAZADA (con motivo).
+CREATE TABLE IF NOT EXISTS constancias_transferencia (
+  id            SERIAL PRIMARY KEY,
+  referencia    TEXT NOT NULL UNIQUE,
+  monto         NUMERIC(12,2) NOT NULL CHECK (monto > 0),
+  banco         TEXT,
+  fecha_texto   TEXT,
+  reenviada_por TEXT,
+  recibida_en   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  estado        TEXT NOT NULL DEFAULT 'POR_VERIFICAR' CHECK (estado IN ('POR_VERIFICAR','APROBADA','RECHAZADA')),
+  intencion_id  INTEGER REFERENCES intenciones_pago(id),
+  pago_id       INTEGER REFERENCES pagos(id),
+  motivo        TEXT,
+  resuelta_por  INTEGER REFERENCES usuarios(id),
+  resuelta_en   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_constancias_estado ON constancias_transferencia (estado, recibida_en);
+CREATE INDEX IF NOT EXISTS idx_avisos_yape_devuelto_caja ON avisos_yape (devuelto_por, devuelto_fecha)
+  WHERE devuelto_medio = 'efectivo';
+
 CREATE INDEX IF NOT EXISTS idx_intenciones_pendientes
   ON intenciones_pago (estado, medio, monto, expira_en);
 `;

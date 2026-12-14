@@ -9,6 +9,7 @@ import { ETIQUETA_MEDIO } from "@/lib/pagoValidacion";
 import { finDeMes, inicioMesSiguiente } from "@/lib/mora";
 import PagoForm from "./PagoForm";
 import JudicialBtn from "./JudicialBtn";
+import PagarTodoBtn from "./PagarTodoBtn";
 
 export const metadata = { title: "Préstamo — ALGARROBO" };
 
@@ -48,6 +49,14 @@ export default async function PrestamoDetalleHtml({
   const aPagar =
     cobra && siguienteCuota && String(siguienteCuota.cuotaId) === sp.pagar ? siguienteCuota : undefined;
   const hayMora = p.cuotas.some((c) => !c.pagada && c.vencimiento < p.hoy);
+  // Cancelar todo: hay al menos una cuota pendiente y no está abierto el cobro de una cuota.
+  const pendientes = p.cuotas.filter((c) => !c.pagada);
+  const puedePagarTodo = cobra && pendientes.length > 0 && !aPagar && p.totalDeuda > 0;
+  const datosPagarTodo = {
+    solicitudId: p.id,
+    total: p.totalDeuda,
+    cuotas: pendientes.map((c) => ({ numero: c.numero, mora: c.deuda.mora, saldo: c.deuda.saldo, deuda: c.deuda.deuda })),
+  };
   const puedeJudicial = user.rol === "administrador" && user.agenciaId === p.agenciaId && hayMora && !p.judicialEn;
 
   return (
@@ -100,9 +109,12 @@ export default async function PrestamoDetalleHtml({
             </dd>
           </div>
         </dl>
-        {puedeJudicial && (
+        {(puedePagarTodo || puedeJudicial) && (
           <div className="acciones">
-            <JudicialBtn solicitudId={p.id} codigo={p.codigo} />
+            {puedePagarTodo && (
+              <PagarTodoBtn {...datosPagarTodo} />
+            )}
+            {puedeJudicial && <JudicialBtn solicitudId={p.id} codigo={p.codigo} />}
           </div>
         )}
       </div>
@@ -119,6 +131,8 @@ export default async function PrestamoDetalleHtml({
           diasAtraso={aPagar.deuda.diasAtraso}
           hoy={p.hoy}
           apruebaTransferencia={user.rol === "administrador"}
+          // Con una sola cuota pendiente, "toda la cuota" ya es todo el préstamo.
+          pagarTodo={pendientes.length > 1 ? datosPagarTodo : null}
         />
       )}
 

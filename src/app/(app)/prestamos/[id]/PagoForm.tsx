@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { crearIntencionPago, registrarPago } from "@/app/actions/pagos";
 import { simularPago } from "@/lib/mora";
+import PagarTodoBtn, { type PagarTodoDatos } from "./PagarTodoBtn";
 import { fechaCorta } from "@/lib/etiquetasCobranza";
 import {
   MEDIOS_PAGO,
@@ -45,6 +46,7 @@ export default function PagoForm({
   diasAtraso,
   hoy,
   apruebaTransferencia,
+  pagarTodo,
 }: {
   cuotaId: number;
   numero: number;
@@ -56,6 +58,8 @@ export default function PagoForm({
   hoy: string;
   /** Solo el administrador puede aprobar a mano una transferencia (respaldo si no llega el aviso). */
   apruebaTransferencia: boolean;
+  /** Si quedan varias cuotas: opción de cancelar todo el préstamo de una vez (efectivo). */
+  pagarTodo?: PagarTodoDatos | null;
 }) {
   const router = useRouter();
   const [monto, setMonto] = useState(deuda.toFixed(2));
@@ -379,8 +383,9 @@ export default function PagoForm({
               setErrores((p) => ({ ...p, monto: undefined }));
             }}
           >
-            Pagar todo ({soles(deuda)})
+            Toda la cuota ({soles(deuda)})
           </button>
+          {pagarTodo && <PagarTodoBtn {...pagarTodo} />}
         </div>
       </div>
 
@@ -531,7 +536,7 @@ export default function PagoForm({
                   ? intencion.flowUrl
                     ? "Esperando el pago… Esta pantalla abrirá el comprobante apenas Flow confirme el abono."
                     : "Verifique el abono en Yape y confirme con el N.º de operación."
-                  : "Esperando confirmación automática del abono bancario…"}
+                  : "Esperando la transferencia… Pídale al cliente que reenvíe su constancia al correo de pagos del negocio. Esta pantalla abrirá el comprobante apenas el administrador la apruebe."}
               </div>
             )}
 
@@ -550,8 +555,8 @@ export default function PagoForm({
             {/* Respaldo manual. Las transferencias solo las aprueba a mano el administrador. */}
             {intencion.medio === "transferencia" && !apruebaTransferencia ? (
               <p className="ayuda" style={{ borderTop: "1px solid #e5e7eb", paddingTop: 10, marginTop: 10 }}>
-                La transferencia se confirma sola cuando llega el aviso del banco con el monto exacto. Si no
-                llega, el administrador de la sucursal puede aprobarla después de revisar la cuenta.
+                La constancia reenviada llega sola a «Transferencias». El administrador la compara con su
+                banco y, al aprobarla, el pago queda registrado.
               </p>
             ) : (
             <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: 10, marginTop: 10 }}>

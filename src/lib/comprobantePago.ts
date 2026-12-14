@@ -1,4 +1,5 @@
 import { query } from "./db";
+import { describirDevolucion } from "./devolucion";
 import { calcularDeuda, moraTrasPago, type MoraTrasPago } from "./mora";
 
 /** Los mismos datos que muestra la página del comprobante (/prestamos/[id]/comprobante/[pagoId]). */
@@ -15,6 +16,11 @@ export type DatosComprobante = {
   medio: "efectivo" | "yape" | "transferencia";
   referencia: string | null;
   efectivoRecibido: number | null;
+  yapeRecibido?: number | null;
+  exceso?: number;
+  excesoDevueltoEn?: Date | null;
+  /** "Yape (op. 123456)"; vacío si no se registró el medio. */
+  excesoDevueltoComo?: string;
   pagadoEn: Date;
   numeroCuota: number;
   plazoMeses: number;
@@ -44,6 +50,11 @@ type Fila = {
   medio: DatosComprobante["medio"];
   referencia: string | null;
   efectivo_recibido: string | null;
+  yape_recibido: string | null;
+  exceso: string | null;
+  exceso_devuelto_en: Date | null;
+  exceso_devuelto_medio: string | null;
+  exceso_devuelto_ref: string | null;
   fecha_pago: string;
   pagado_en: Date;
   cuota_id: number;
@@ -72,7 +83,9 @@ export async function cargarComprobante(pagoId: number): Promise<DatosComprobant
             s.plazo_meses, s.codigo AS sol_codigo, c.correo, ag.nombre AS agencia,
             CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS cliente,
             CASE WHEN c.tipo = 'persona' THEN 'DNI' ELSE 'RUC' END AS tipo_doc,
-            COALESCE(c.dni, c.ruc) AS documento, u.nombre AS cajero
+            COALESCE(c.dni, c.ruc) AS documento, u.nombre AS cajero,
+            ay.monto AS yape_recibido, ay.exceso, ay.devuelto_en AS exceso_devuelto_en,
+            ay.devuelto_medio AS exceso_devuelto_medio, ay.devuelto_referencia AS exceso_devuelto_ref
        FROM pagos p
        JOIN cuotas cu ON cu.id = p.cuota_id
        JOIN solicitudes s ON s.id = p.solicitud_id
@@ -80,6 +93,7 @@ export async function cargarComprobante(pagoId: number): Promise<DatosComprobant
        JOIN agencias ag ON ag.id = p.agencia_id
        JOIN usuarios u ON u.id = p.registrado_por
        LEFT JOIN intenciones_pago ip ON ip.clave_idempotencia = p.clave
+       LEFT JOIN avisos_yape ay ON ay.pago_id = p.id
       WHERE p.id = $1`,
     [pagoId],
   );
@@ -113,6 +127,10 @@ export async function cargarComprobante(pagoId: number): Promise<DatosComprobant
     medio: f.medio,
     referencia: f.referencia,
     efectivoRecibido: f.efectivo_recibido === null ? null : Number(f.efectivo_recibido),
+    yapeRecibido: f.yape_recibido === null ? null : Number(f.yape_recibido),
+    exceso: Number(f.exceso ?? 0),
+    excesoDevueltoEn: f.exceso_devuelto_en,
+      excesoDevueltoComo: describirDevolucion(f.exceso_devuelto_medio, f.exceso_devuelto_ref),
     pagadoEn: new Date(f.pagado_en),
     numeroCuota: f.numero,
     plazoMeses: f.plazo_meses,

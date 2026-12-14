@@ -7,7 +7,8 @@ type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unkn
  * Cierre de caja diario (arqueo).
  * Cada persona que cobra en efectivo cuenta al final del día el dinero de sus cobros y lo registra.
  * El sistema lo compara con lo que debería tener: la suma de sus pagos en efectivo de ese día
- * (el vuelto ya se devolvió, así que cuenta el monto pagado, no el recibido). El fondo de sencillo
+ * (el vuelto ya se devolvió, así que cuenta el monto pagado, no el recibido), menos los excesos de Yape
+ * que devolvió en efectivo ese día. El fondo de sencillo
  * con el que abre la caja no entra en la cuenta. Si no cuadra, queda un faltante o sobrante que
  * revisa otra persona: el administrador de la sucursal, o el dueño si quien cerró es el administrador.
  */
@@ -77,13 +78,27 @@ export async function cajaCerrada(q: Q, usuarioId: number, fecha: string): Promi
 }
 
 /** Cobros en efectivo de una persona en un día: cantidad y total en céntimos. */
-export async function totalEfectivo(q: Q, usuarioId: number, fecha: string): Promise<{ cobros: number; totalC: number }> {
-  const r = await q<{ cobros: number; total: string }>(
-    `SELECT count(*)::int AS cobros, COALESCE(sum(monto), 0) AS total
-       FROM pagos WHERE registrado_por = $1 AND medio = 'efectivo' AND fecha_pago = $2::date`,
+/**
+ * Lo que debe haber en caja: cobros en efectivo del día menos lo devuelto en efectivo ese día
+ * (excesos de Yape que se devolvieron en billetes desde esta caja).
+ */
+export async function totalEfectivo(
+  q: Q,
+  usuarioId: number,
+  fecha: string,
+): Promise<{ cobros: number; totalC: number; devolucionesC: number }> {
+  const r = await q<{ cobros: number; total: string; devuelto: string }>(
+    `SELECT (SELECT count(*)::int FROM pagos
+               WHERE registrado_por = $1 AND medio = 'efectivo' AND fecha_pago = $2::date) AS cobros,
+            (SELECT COALESCE(sum(monto), 0) FROM pagos
+               WHERE registrado_por = $1 AND medio = 'efectivo' AND fecha_pago = $2::date) AS total,
+            (SELECT COALESCE(sum(exceso), 0) FROM avisos_yape
+               WHERE devuelto_por = $1 AND devuelto_medio = 'efectivo' AND devuelto_fecha = $2::date) AS devuelto`,
     [usuarioId, fecha],
   );
-  return { cobros: r[0].cobros, totalC: Math.round(Number(r[0].total) * 100) };
+  const cobradoC = Math.round(Number(r[0].total) * 100);
+  const devolucionesC = Math.round(Number(r[0].devuelto) * 100);
+  return { cobros: r[0].cobros, totalC: cobradoC - devolucionesC, devolucionesC };
 }
 
 export type ResultadoCaja = { ok: true } | { ok: false; mensaje: string; errores?: { contado?: string; observacion?: string } };

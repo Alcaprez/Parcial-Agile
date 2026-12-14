@@ -19,6 +19,9 @@ export type DatosCorreoPago = {
   cuotaPagada: boolean;
   /** Enlace al comprobante en el sistema (requiere sesión). Null si no hay URL pública configurada. */
   urlComprobante: string | null;
+  /** Yape: lo que llegó realmente y lo que se devuelve al cliente. */
+  yapeRecibido?: number | null;
+  exceso?: number;
   /** Si el correo lleva el comprobante adjunto en PDF. */
   conPdf?: boolean;
 };
@@ -53,6 +56,9 @@ export function armarCorreoPago(d: DatosCorreoPago): CorreoArmado {
   );
   if (d.igv && d.igv > 0) filas.push(["  · IGV (18 %)", soles(d.igv)]);
   filas.push(["Saldo pendiente de la cuota", d.cuotaPagada ? "Cuota pagada" : soles(d.saldoCuota)]);
+  if ((d.exceso ?? 0) > 0 && d.yapeRecibido != null) {
+    filas.push(["Yape recibido", soles(d.yapeRecibido)], ["Monto enviado de más (te lo devolvemos)", soles(d.exceso ?? 0)]);
+  }
 
   const asunto = `Pago registrado: cuota ${d.cuotaNumero} de tu préstamo ${d.solicitud}`;
 

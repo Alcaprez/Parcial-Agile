@@ -21,10 +21,17 @@ export type DatosComprobante = {
   cuotaAplicada: number;
   monto: number;
   /** IGV (18 %) cobrado aparte con Flow; 0 si no hubo. No se aplica a la cuota. */
-  igv: number;
+  igv?: number;
   medio: string;
   referencia: string | null;
   efectivoRecibido: number | null;
+  /** Yape: lo que llegó realmente (puede ser más que lo cobrado). */
+  yapeRecibido?: number | null;
+  /** Lo que llegó de más y se devuelve al cliente (0 si nada). */
+  exceso?: number;
+  excesoDevueltoEn?: Date | string | null;
+  /** "Yape (op. 123456)"; vacío si no se registró el medio. */
+  excesoDevueltoComo?: string;
   saldoDespues: number;
   cuotaCancelada: boolean;
   mora: MoraTrasPago;
@@ -54,10 +61,10 @@ export function filasComprobante(d: DatosComprobante): FilaComprobante[] {
   const filas: FilaComprobante[] = [
     { tipo: "dato", etiqueta: "Mora cobrada", valor: soles(d.moraAplicada) },
     { tipo: "dato", etiqueta: "Abono a la cuota", valor: soles(d.cuotaAplicada) },
-    ...(d.igv > 0
-      ? [{ tipo: "dato" as const, etiqueta: IGV_ETIQUETA, valor: soles(d.igv) }]
+    ...((d.igv ?? 0) > 0
+      ? [{ tipo: "dato" as const, etiqueta: IGV_ETIQUETA, valor: soles(d.igv ?? 0) }]
       : []),
-    { tipo: "total", etiqueta: "TOTAL PAGADO", valor: soles((Math.round(d.monto * 100) + Math.round(d.igv * 100)) / 100) },
+    { tipo: "total", etiqueta: "TOTAL PAGADO", valor: soles((Math.round(d.monto * 100) + Math.round((d.igv ?? 0) * 100)) / 100) },
     {
       tipo: "dato",
       etiqueta: "Medio de pago",
@@ -69,6 +76,16 @@ export function filasComprobante(d: DatosComprobante): FilaComprobante[] {
     filas.push(
       { tipo: "dato", etiqueta: "Efectivo recibido", valor: soles(d.efectivoRecibido) },
       { tipo: "dato", etiqueta: "Vuelto entregado", valor: soles(vuelto) },
+    );
+  }
+  if ((d.exceso ?? 0) > 0 && d.yapeRecibido != null) {
+    filas.push(
+      { tipo: "dato", etiqueta: "Yape recibido", valor: soles(d.yapeRecibido) },
+      {
+        tipo: "dato",
+        etiqueta: "Exceso a devolver al cliente",
+        valor: `${soles(d.exceso ?? 0)} · ${d.excesoDevueltoEn ? `devuelto el ${fechaLima(d.excesoDevueltoEn)}${d.excesoDevueltoComo ? ` por ${d.excesoDevueltoComo}` : ""}` : "pendiente"}`,
+      },
     );
   }
   filas.push(
