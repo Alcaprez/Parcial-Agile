@@ -24,10 +24,13 @@ export default function PagarTodoBtn({
   solicitudId,
   total,
   cuotas,
+  etiqueta = "Pagar todo el préstamo",
 }: {
   solicitudId: number;
   total: number;
   cuotas: CuotaResumen[];
+  /** Texto del botón; al lado va la deuda total (sin IGV). */
+  etiqueta?: string;
 }) {
   // Igual que el servidor (planCancelacion): en orden de cuota y solo las que aún deben algo.
   const pendientes = [...cuotas]
@@ -127,7 +130,7 @@ export default function PagarTodoBtn({
   return (
     <>
       <button className="btn sec" type="button" onClick={abrir}>
-        Pagar todo el préstamo ({soles(total)})
+        {etiqueta} ({soles(total)})
       </button>
 
       {/* El modal va en document.body: así, aunque el botón esté dentro del formulario de la cuota,

@@ -324,7 +324,10 @@ export type PagoDetalle = {
   id: number;
   comprobante: string;
   cuotaNumero: number;
+  /** Lo aplicado a la deuda (mora + cuota), sin IGV. */
   monto: number;
+  /** IGV (18 %) cobrado aparte; el cliente pagó monto + igv. */
+  igv: number;
   moraAplicada: number;
   cuotaAplicada: number;
   medio: string;
@@ -431,6 +434,7 @@ export async function obtenerPrestamo(id: number): Promise<PrestamoDetalle | nul
     comprobante: string;
     numero: number;
     monto: string;
+    igv: string;
     mora_aplicada: string;
     cuota_aplicada: string;
     medio: string;
@@ -438,7 +442,7 @@ export async function obtenerPrestamo(id: number): Promise<PrestamoDetalle | nul
     pagado_en: Date;
     registrado_por: string;
   }>(
-    `SELECT p.id, p.comprobante, cu.numero, p.monto, p.mora_aplicada, p.cuota_aplicada,
+    `SELECT p.id, p.comprobante, cu.numero, p.monto, p.igv, p.mora_aplicada, p.cuota_aplicada,
             p.medio, p.referencia, p.pagado_en, u.nombre AS registrado_por
        FROM pagos p
        JOIN cuotas cu ON cu.id = p.cuota_id
@@ -477,6 +481,7 @@ export async function obtenerPrestamo(id: number): Promise<PrestamoDetalle | nul
       comprobante: p.comprobante,
       cuotaNumero: p.numero,
       monto: Number(p.monto),
+      igv: Number(p.igv),
       moraAplicada: Number(p.mora_aplicada),
       cuotaAplicada: Number(p.cuota_aplicada),
       medio: p.medio,
