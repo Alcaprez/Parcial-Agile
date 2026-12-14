@@ -7,7 +7,7 @@ type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unkn
  * Cierre de caja diario (arqueo).
  * Cada persona que cobra en efectivo cuenta al final del día el dinero de sus cobros y lo registra.
  * El sistema lo compara con lo que debería tener: la suma de sus pagos en efectivo de ese día
- * (el vuelto ya se devolvió, así que cuenta el monto pagado, no el recibido), menos los excesos de Yape
+ * (el vuelto ya se devolvió, así que cuenta el monto pagado con su IGV, no el recibido), menos los excesos de Yape
  * que devolvió en efectivo ese día. El fondo de sencillo
  * con el que abre la caja no entra en la cuenta. Si no cuadra, queda un faltante o sobrante que
  * revisa otra persona: el administrador de la sucursal, o el dueño si quien cerró es el administrador.
@@ -90,7 +90,7 @@ export async function totalEfectivo(
   const r = await q<{ cobros: number; total: string; devuelto: string }>(
     `SELECT (SELECT count(*)::int FROM pagos
                WHERE registrado_por = $1 AND medio = 'efectivo' AND fecha_pago = $2::date) AS cobros,
-            (SELECT COALESCE(sum(monto), 0) FROM pagos
+            (SELECT COALESCE(sum(monto + igv), 0) FROM pagos
                WHERE registrado_por = $1 AND medio = 'efectivo' AND fecha_pago = $2::date) AS total,
             (SELECT COALESCE(sum(exceso), 0) FROM avisos_yape
                WHERE devuelto_por = $1 AND devuelto_medio = 'efectivo' AND devuelto_fecha = $2::date) AS devuelto`,

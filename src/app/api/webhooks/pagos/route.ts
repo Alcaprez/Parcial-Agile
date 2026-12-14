@@ -193,12 +193,15 @@ export async function POST(req: NextRequest) {
         creado_por: number;
         clave_idempotencia: string;
         medio: "yape" | "transferencia";
+        monto: string;
+        igv: string;
       }>(
-        `SELECT id, cuota_id, creado_por, clave_idempotencia, medio
+        // El aviso trae lo que pagó el cliente: la cuota más su IGV (18 %).
+        `SELECT id, cuota_id, creado_por, clave_idempotencia, medio, monto, igv
          FROM intenciones_pago
          WHERE estado = 'PENDIENTE'
            AND medio = $1
-           AND monto = $2::numeric(12,2)
+           AND monto + igv = $2::numeric(12,2)
            AND expira_en > now()
            AND ($3::timestamptz IS NULL OR creado_en <= $3::timestamptz + interval '2 minutes')
          ORDER BY creado_en DESC
@@ -237,11 +240,14 @@ export async function POST(req: NextRequest) {
         userTx,
         intencion.cuota_id,
         {
-          monto: montoDecimal,
+          // A la cuota se aplica el monto de la intención (sin IGV); el IGV queda en el pago.
+          monto: Number(intencion.monto).toFixed(2),
           medio: intencion.medio,
           referencia: evento.referencia,
         },
-        intencion.clave_idempotencia
+        intencion.clave_idempotencia,
+        null,
+        Math.round(Number(intencion.igv) * 100),
       );
 
       if (!registro.ok) {

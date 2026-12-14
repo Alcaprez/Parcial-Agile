@@ -7,6 +7,7 @@ import type { Constancia } from "./constancias";
 import { registrarPagoTx } from "./pagos";
 import { puedeCobrar } from "./prestamos";
 import { deudaCuotaTx } from "./yapes";
+import { conIgvCentimos, repartirConIgv } from "./igv";
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 type UsuarioTx = UsuarioLista & { id: number };
@@ -33,7 +34,7 @@ export async function registrarConstanciaTx(
 
   const candidatas = await q<{ id: number }>(
     `SELECT id FROM intenciones_pago
-      WHERE medio = 'transferencia' AND estado = 'PENDIENTE' AND monto = $1::numeric(12,2)
+      WHERE medio = 'transferencia' AND estado = 'PENDIENTE' AND monto + igv = $1::numeric(12,2)
         AND creado_en > now() - interval '2 days'
       LIMIT 2`,
     [soles2(c.montoCentimos)],
@@ -82,20 +83,25 @@ export async function aprobarConstanciaTx(
   )[0];
   const deudaC = cuota ? await deudaCuotaTx(q, cuota.id) : null;
   if (!cuota || deudaC === null) return { ok: false, mensaje: "Ese préstamo no tiene cuotas pendientes." };
+  // La transferencia trae lo que pagó el cliente: deuda + IGV (18 %) como máximo.
   const montoC = Math.round(Number(c.monto) * 100);
-  if (montoC > deudaC) {
+  const { aplicarC, igvC, excesoC } = repartirConIgv(montoC, deudaC);
+  if (excesoC > 0) {
     return {
       ok: false,
-      mensaje: `La transferencia (S/ ${soles2(montoC)}) supera la deuda de la cuota (S/ ${soles2(deudaC)}). Rechácela y registre el pago a mano.`,
+      mensaje: `La transferencia (S/ ${soles2(montoC)}) supera la deuda de la cuota con IGV (S/ ${soles2(conIgvCentimos(deudaC).total)}). Rechácela y registre el pago a mano.`,
     };
   }
+  if (aplicarC <= 0) return { ok: false, mensaje: "La transferencia no alcanza para aplicar un pago con IGV." };
 
   const registro = await registrarPagoTx(
     q,
     user,
     cuota.id,
-    { monto: soles2(montoC), medio: "transferencia", referencia: c.referencia },
+    { monto: soles2(aplicarC), medio: "transferencia", referencia: c.referencia },
     crypto.randomUUID(),
+    null,
+    igvC,
   );
   if (!registro.ok) return { ok: false, mensaje: registro.mensaje };
 

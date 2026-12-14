@@ -72,7 +72,9 @@ export function filasComprobante(d: DatosComprobante): FilaComprobante[] {
     },
   ];
   if (d.medio === "efectivo" && d.efectivoRecibido !== null) {
-    const vuelto = (Math.round(d.efectivoRecibido * 100) - Math.round(d.monto * 100)) / 100;
+    // El cliente pagó monto + IGV: el vuelto sale de ese total.
+    const vuelto =
+      (Math.round(d.efectivoRecibido * 100) - Math.round(d.monto * 100) - Math.round((d.igv ?? 0) * 100)) / 100;
     filas.push(
       { tipo: "dato", etiqueta: "Efectivo recibido", valor: soles(d.efectivoRecibido) },
       { tipo: "dato", etiqueta: "Vuelto entregado", valor: soles(vuelto) },

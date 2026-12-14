@@ -10,6 +10,7 @@ import {
 import { puedeCobrar, type UsuarioLista } from "./prestamos";
 import { bloquearCaja, cajaCerrada } from "./caja";
 import { planCancelacion } from "./cancelacion";
+import { igvDe } from "./igv";
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 
@@ -34,6 +35,11 @@ export async function registrarPagoTx(
   clave: string,
   /** Efectivo: céntimos entregados por el cliente en ventanilla (opcional). */
   efectivoRecibido: number | null = null,
+  /**
+   * IGV en céntimos cuando ya viene separado de lo que pagó el cliente (Yape o transferencia por un
+   * total que no cuadra al céntimo con el 18 %). Si es null, se calcula: 18 % del monto.
+   */
+  igvSeparadoC: number | null = null,
 ): Promise<RegistroPago> {
   if (!Number.isInteger(cuotaId) || cuotaId <= 0) return { ok: false, mensaje: "Cuota no válida." };
   if (user.rol !== "agente" && user.rol !== "administrador") {
@@ -147,17 +153,19 @@ export async function registrarPagoTx(
   const montoC = parseMontoCentimos(datos.monto) as number;
   const moraC = Math.min(montoC, Math.round(antes.mora * 100));
   const cuotaC = montoC - moraC;
+  // Todo pago lleva IGV (18 %) aparte: el monto se aplica a la deuda y el cliente paga monto + IGV.
+  const igvC = igvSeparadoC ?? igvDe(montoC);
   const recibidoC = datos.medio === "efectivo" ? efectivoRecibido : null;
-  if (recibidoC !== null && recibidoC < montoC) {
-    const error = "El monto recibido no puede ser menor al monto a pagar.";
+  if (recibidoC !== null && recibidoC < montoC + igvC) {
+    const error = "El monto recibido no puede ser menor al total a pagar (con IGV).";
     return { ok: false, mensaje: error, errores: { montoRecibido: error } };
   }
 
   const ins = await q<{ id: number; comprobante: string }>(
     `INSERT INTO pagos
        (cuota_id, solicitud_id, agencia_id, monto, mora_aplicada, cuota_aplicada,
-        medio, referencia, fecha_pago, registrado_por, clave, efectivo_recibido)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12)
+        medio, referencia, fecha_pago, registrado_por, clave, efectivo_recibido, igv)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12,$13)
      RETURNING id, comprobante`,
     [
       cuotaId,
@@ -172,6 +180,7 @@ export async function registrarPagoTx(
       user.id,
       clave,
       recibidoC === null ? null : soles2(recibidoC),
+      soles2(igvC),
     ],
   );
 
@@ -305,14 +314,16 @@ export async function cancelarPrestamoTx(
   }
   const plan = planCancelacion(conPagos, hoy);
   const totalC = plan.reduce((a, c) => a + c.deudaC, 0);
+  // Cada cuota lleva su IGV (18 %), igual que en un cobro normal.
+  const igvTotalC = plan.reduce((a, c) => a + igvDe(c.deudaC), 0);
   if (totalC !== totalVistoC) {
     return {
       ok: false,
       mensaje: `La deuda cambió: hoy el total es S/ ${soles2(totalC)}. Recargue la página y confirme de nuevo.`,
     };
   }
-  if (efectivoRecibidoC !== null && efectivoRecibidoC < totalC) {
-    const error = "El efectivo recibido no puede ser menor al total a pagar.";
+  if (efectivoRecibidoC !== null && efectivoRecibidoC < totalC + igvTotalC) {
+    const error = "El efectivo recibido no puede ser menor al total a pagar (con IGV).";
     return { ok: false, mensaje: error, errores: { montoRecibido: error } };
   }
 

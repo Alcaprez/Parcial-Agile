@@ -182,6 +182,8 @@ CREATE TABLE IF NOT EXISTS pagos (
 );
 -- Efectivo: lo que entregó el cliente en ventanilla (opcional); el vuelto es la diferencia con monto.
 ALTER TABLE pagos ADD COLUMN IF NOT EXISTS efectivo_recibido NUMERIC(12,2);
+-- IGV (18 %) cobrado aparte en cada pago. No se aplica a la deuda: el cliente pagó monto + igv.
+ALTER TABLE pagos ADD COLUMN IF NOT EXISTS igv NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (igv >= 0);
 -- Último envío del comprobante por correo (a qué dirección y cuándo).
 ALTER TABLE pagos
   ADD COLUMN IF NOT EXISTS correo_enviado_a  TEXT,
@@ -263,7 +265,7 @@ CREATE TABLE IF NOT EXISTS intenciones_pago (
   expira_en TIMESTAMPTZ NOT NULL,
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- IGV (18 %) que se suma al cobro con Flow. 0 en los demás medios. El pago registra solo el monto (sin IGV).
+-- IGV (18 %) que se suma al cobro (Yape, transferencia, Flow). El pago aplica a la deuda solo el monto.
 ALTER TABLE intenciones_pago ADD COLUMN IF NOT EXISTS igv NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (igv >= 0);
 
 -- Cierre de caja diario: lo que contó quien cobró en efectivo frente a lo que registró.

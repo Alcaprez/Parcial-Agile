@@ -77,7 +77,7 @@ type Fila = {
  */
 export async function cargarComprobante(pagoId: number): Promise<DatosComprobante | null> {
   const rows = await query<Fila>(
-    `SELECT p.id, p.solicitud_id, p.comprobante, p.monto, COALESCE(ip.igv, 0) AS igv, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia,
+    `SELECT p.id, p.solicitud_id, p.comprobante, p.monto, COALESCE(NULLIF(p.igv, 0), ip.igv, 0) AS igv, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia,
             p.efectivo_recibido, to_char(p.fecha_pago, 'YYYY-MM-DD') AS fecha_pago, p.pagado_en,
             cu.id AS cuota_id, cu.numero, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
             s.plazo_meses, s.codigo AS sol_codigo, c.correo, ag.nombre AS agencia,
