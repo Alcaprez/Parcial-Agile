@@ -5,10 +5,11 @@ import { createPortal } from "react-dom";
 import { cancelarPrestamo } from "@/app/actions/pagos";
 import { parseMontoCentimos } from "@/lib/pagoValidacion";
 import { IGV_ETIQUETA, igvDe } from "@/lib/igv";
+import { desgloseSaldo } from "@/lib/cancelacion";
 
 const soles = (n: number) => new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" }).format(n);
 
-type CuotaResumen = { numero: number; mora: number; saldo: number; deuda: number };
+type CuotaResumen = { numero: number; capital: number; mora: number; saldo: number; deuda: number };
 
 /**
  * "Pagar todo el préstamo": el cliente cancela en efectivo todas las cuotas pendientes de una vez,
@@ -40,7 +41,15 @@ export default function PagarTodoBtn({
   const totalC = Math.round(total * 100) + igvTotalC;
   const recibidoC = recibido.trim() ? parseMontoCentimos(recibido) : null;
   const vuelto = recibidoC !== null && recibidoC >= totalC ? (recibidoC - totalC) / 100 : null;
-  const moraTotal = cuotas.reduce((a, c) => a + Math.round(c.mora * 100), 0) / 100;
+  // Cada cuota con su saldo separado en capital e interés, su mora y su IGV (todo en céntimos).
+  const filas = cuotas.map((c) => {
+    const { capitalC, interesC } = desgloseSaldo(Math.round(c.saldo * 100), Math.round(c.capital * 100));
+    const deudaC = Math.round(c.deuda * 100);
+    const igvC = igvCuota(c);
+    return { numero: c.numero, capitalC, interesC, moraC: Math.round(c.mora * 100), igvC, totalC: deudaC + igvC };
+  });
+  const suma = (k: "capitalC" | "interesC" | "moraC") => filas.reduce((a, f) => a + f[k], 0);
+  const s = (c: number) => soles(c / 100);
 
   function confirmar() {
     setError(null);
@@ -63,7 +72,7 @@ export default function PagarTodoBtn({
   return (
     <>
       <button className="btn sec" type="button" onClick={() => setAbierto(true)}>
-        Pagar todo el préstamo ({soles(totalC / 100)} con IGV)
+        Pagar todo el préstamo ({soles(total)})
       </button>
 
       {/* El modal va en document.body: así, aunque el botón esté dentro del formulario de la cuota,
@@ -71,44 +80,48 @@ export default function PagarTodoBtn({
       {abierto &&
         createPortal(
           <div className="modal-fondo" role="dialog" aria-modal="true" aria-labelledby="pagar-todo">
-            <div className="modal">
+            <div className="modal" style={{ maxWidth: 640 }}>
               <h2 id="pagar-todo">Pagar todo el préstamo</h2>
               <p>
                 Se cancelan las {cuotas.length} cuotas pendientes en <strong>efectivo</strong>, con su mora y el interés
-                de las cuotas que aún no vencen.
+                de las cuotas que aún no vencen. La deuda es de <strong>{soles(total)}</strong>; al cobrar se suma el{" "}
+                {IGV_ETIQUETA} de cada cuota ({s(igvTotalC)}).
               </p>
               <div className="tabla-wrap" style={{ marginBottom: 12 }}>
                 <table className="tabla tabla-compacta">
                   <thead>
                     <tr>
                       <th>Cuota</th>
-                      <th className="num">Saldo</th>
+                      <th className="num">Capital</th>
+                      <th className="num">Interés</th>
                       <th className="num">Mora</th>
-                      <th className="num">IGV</th>
+                      <th className="num">{IGV_ETIQUETA}</th>
                       <th className="num">A pagar</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {cuotas.map((c) => (
-                      <tr key={c.numero}>
-                        <td>{c.numero}</td>
-                        <td className="num">{soles(c.saldo)}</td>
-                        <td className="num">{c.mora > 0 ? soles(c.mora) : "—"}</td>
-                        <td className="num">{soles(igvCuota(c) / 100)}</td>
-                        <td className="num">{soles((Math.round(c.deuda * 100) + igvCuota(c)) / 100)}</td>
+                    {filas.map((f) => (
+                      <tr key={f.numero}>
+                        <td>{f.numero}</td>
+                        <td className="num">{s(f.capitalC)}</td>
+                        <td className="num">{f.interesC > 0 ? s(f.interesC) : "—"}</td>
+                        <td className="num">{f.moraC > 0 ? s(f.moraC) : "—"}</td>
+                        <td className="num">{s(f.igvC)}</td>
+                        <td className="num">{s(f.totalC)}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr>
-                      <td colSpan={4}>
-                        <strong>
-                          Total a pagar (incluye {soles(igvTotalC / 100)} de {IGV_ETIQUETA}
-                          {moraTotal > 0 ? ` y ${soles(moraTotal)} de mora` : ""})
-                        </strong>
+                      <td>
+                        <strong>Total</strong>
                       </td>
+                      <td className="num">{s(suma("capitalC"))}</td>
+                      <td className="num">{s(suma("interesC"))}</td>
+                      <td className="num">{suma("moraC") > 0 ? s(suma("moraC")) : "—"}</td>
+                      <td className="num">{s(igvTotalC)}</td>
                       <td className="num">
-                        <strong>{soles(totalC / 100)}</strong>
+                        <strong>{s(totalC)}</strong>
                       </td>
                     </tr>
                   </tfoot>

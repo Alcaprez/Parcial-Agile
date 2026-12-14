@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planCancelacion } from "../src/lib/cancelacion.ts";
+import { desgloseSaldo, planCancelacion } from "../src/lib/cancelacion.ts";
 
 const HOY = "2026-12-14";
 
@@ -44,4 +44,15 @@ test("pagar todo: va en orden de cuota aunque lleguen desordenadas", () => {
     HOY,
   );
   assert.deepEqual(plan.map((c) => c.numero), [1, 2, 3]);
+});
+
+test("desglose: una cuota sin abonos separa capital e interés completos", () => {
+  assert.deepEqual(desgloseSaldo(11000, 10000), { capitalC: 10000, interesC: 1000 });
+});
+
+test("desglose: un abono parcial se imputa primero al interés", () => {
+  // Cuota de 100 + 10 de interés; abonó 4 → queda interés 6 y capital 100.
+  assert.deepEqual(desgloseSaldo(10600, 10000), { capitalC: 10000, interesC: 600 });
+  // Abonó más que el interés: el interés queda en cero y el resto baja el capital.
+  assert.deepEqual(desgloseSaldo(9000, 10000), { capitalC: 9000, interesC: 0 });
 });
