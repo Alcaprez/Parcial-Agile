@@ -82,3 +82,12 @@ export function interpretarEventoNotipagos(cuerpo: unknown): EventoNotipagos {
 export function proveedorYape(env: Record<string, string | undefined>): "notipagos" | "flow" {
   return env.YAPE_PROVEEDOR?.trim().toLowerCase() === "notipagos" ? "notipagos" : "flow";
 }
+
+/**
+ * Reparte un Yape entre la deuda de la cuota y el exceso (en céntimos). Nunca se registra más que la
+ * deuda: lo que sobra se devuelve al cliente.
+ */
+export function repartirYape(montoC: number, deudaC: number): { aplicarC: number; excesoC: number } {
+  const aplicarC = Math.max(0, Math.min(montoC, deudaC));
+  return { aplicarC, excesoC: montoC - aplicarC };
+}

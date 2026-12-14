@@ -53,6 +53,8 @@ export async function enviarCorreoPago(pagoId: number): Promise<ResultadoCorreoP
       pagadoEn: c.pagadoEn,
       saldoCuota: c.saldoDespues,
       cuotaPagada: c.cuotaCancelada,
+      yapeRecibido: c.yapeRecibido ?? null,
+      exceso: c.exceso ?? 0,
       urlComprobante: base ? `${base}/prestamos/${c.solicitudId}/comprobante/${c.pagoId}` : null,
     };
 

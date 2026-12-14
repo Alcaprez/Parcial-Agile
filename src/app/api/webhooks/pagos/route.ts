@@ -4,6 +4,7 @@ import { withTransaction } from "@/lib/db";
 import { registrarPagoTx } from "@/lib/pagos";
 import { notificarPago } from "@/lib/correo";
 import { interpretarEventoNotipagos, verificarFirmaNotipagos } from "@/lib/notipagos";
+import { procesarAvisoYapeTx } from "@/lib/yapes";
 
 type UsuarioTx = Parameters<typeof registrarPagoTx>[1];
 
@@ -118,6 +119,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, conciliado: false, motivo: verificacion.motivo });
   }
   const evento = verificacion.evento;
+
+  // Yape (NotiPagos): se guarda siempre y se aplica sin adivinar; montos distintos incluidos.
+  if (evento.medio === "yape") {
+    try {
+      const r = await withTransaction((q) =>
+        procesarAvisoYapeTx(q, {
+          montoCentimos: evento.montoCentimos,
+          referencia: evento.referencia,
+          remitente: evento.pagador ?? null,
+          fechaPago: evento.fechaPago ?? null,
+        }),
+      );
+      if (r.conciliado && r.nuevo) {
+        const pagoId = r.pagoId;
+        after(() => notificarPago(pagoId));
+      }
+      return NextResponse.json({ ok: true, ...r });
+    } catch (err) {
+      // 500 para que NotiPagos reintente: el aviso no quedó guardado.
+      console.error("[webhook pagos] yape:", err);
+      return NextResponse.json({ ok: false, error: "Error interno" }, { status: 500 });
+    }
+  }
 
   const montoDecimal = (evento.montoCentimos / 100).toFixed(2);
 
