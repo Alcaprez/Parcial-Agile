@@ -43,7 +43,7 @@ export type ResultadoAviso =
 const soles2 = (c: number) => (c / 100).toFixed(2);
 
 /** Deuda de la cuota hoy (hora de Lima) en céntimos; null si no existe o ya está pagada. */
-async function deudaCuotaTx(q: Q, cuotaId: number): Promise<number | null> {
+export async function deudaCuotaTx(q: Q, cuotaId: number): Promise<number | null> {
   const cu = await q<{ total: string; vencimiento: string; estado: string }>(
     "SELECT total, to_char(vencimiento, 'YYYY-MM-DD') AS vencimiento, estado FROM cuotas WHERE id = $1",
     [cuotaId],

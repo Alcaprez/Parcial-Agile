@@ -320,6 +320,25 @@ ALTER TABLE avisos_yape
   ADD COLUMN IF NOT EXISTS devuelto_medio      TEXT CHECK (devuelto_medio IN ('yape','transferencia','efectivo')),
   ADD COLUMN IF NOT EXISTS devuelto_referencia TEXT,
   ADD COLUMN IF NOT EXISTS devuelto_fecha      DATE;
+-- Constancias de transferencia que el cliente reenvía al correo del negocio. No son pagos: una
+-- constancia reenviada se puede falsificar, así que el administrador la compara con su banco y recién
+-- al aprobarla se registra el pago. POR_VERIFICAR → APROBADA (con pago) o RECHAZADA (con motivo).
+CREATE TABLE IF NOT EXISTS constancias_transferencia (
+  id            SERIAL PRIMARY KEY,
+  referencia    TEXT NOT NULL UNIQUE,
+  monto         NUMERIC(12,2) NOT NULL CHECK (monto > 0),
+  banco         TEXT,
+  fecha_texto   TEXT,
+  reenviada_por TEXT,
+  recibida_en   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  estado        TEXT NOT NULL DEFAULT 'POR_VERIFICAR' CHECK (estado IN ('POR_VERIFICAR','APROBADA','RECHAZADA')),
+  intencion_id  INTEGER REFERENCES intenciones_pago(id),
+  pago_id       INTEGER REFERENCES pagos(id),
+  motivo        TEXT,
+  resuelta_por  INTEGER REFERENCES usuarios(id),
+  resuelta_en   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_constancias_estado ON constancias_transferencia (estado, recibida_en);
 CREATE INDEX IF NOT EXISTS idx_avisos_yape_devuelto_caja ON avisos_yape (devuelto_por, devuelto_fecha)
   WHERE devuelto_medio = 'efectivo';
 

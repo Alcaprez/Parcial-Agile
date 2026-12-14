@@ -3,10 +3,24 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { aplicarYape, descartarYape } from "@/app/actions/yapes";
+import { aprobarConstancia, rechazarConstancia } from "@/app/actions/transferencias";
 
-export default function ResolverYape({ avisoId, puedeAplicar }: { avisoId: number; puedeAplicar: boolean }) {
+/** Resuelve un Yape sin asignar o, con tipo="constancia", una constancia de transferencia por verificar. */
+export default function ResolverYape({
+  avisoId,
+  puedeAplicar,
+  tipo = "yape",
+  codigoInicial = "",
+}: {
+  avisoId: number;
+  puedeAplicar: boolean;
+  tipo?: "yape" | "constancia";
+  codigoInicial?: string;
+}) {
   const router = useRouter();
-  const [codigo, setCodigo] = useState("");
+  const [codigo, setCodigo] = useState(codigoInicial);
+  const aplicar = tipo === "constancia" ? aprobarConstancia : aplicarYape;
+  const descartar = tipo === "constancia" ? rechazarConstancia : descartarYape;
   const [motivo, setMotivo] = useState("");
   const [descartando, setDescartando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,9 +50,9 @@ export default function ResolverYape({ avisoId, puedeAplicar }: { avisoId: numbe
             className="btn"
             type="button"
             disabled={pending || !codigo.trim()}
-            onClick={() => correr(() => aplicarYape(avisoId, codigo))}
+            onClick={() => correr(() => aplicar(avisoId, codigo))}
           >
-            {pending ? "Aplicando…" : "Aplicar"}
+            {pending ? "Aplicando…" : tipo === "constancia" ? "Aprobar" : "Aplicar"}
           </button>
         </div>
       )}
@@ -46,12 +60,12 @@ export default function ResolverYape({ avisoId, puedeAplicar }: { avisoId: numbe
         <div style={{ display: "flex", gap: 6 }}>
           <input
             aria-label="Motivo para descartar"
-            placeholder="Ej. Yape personal, no es de un préstamo"
+            placeholder={tipo === "constancia" ? "Ej. No figura en el banco" : "Ej. Yape personal, no es de un préstamo"}
             value={motivo}
             onChange={(e) => setMotivo(e.target.value)}
           />
-          <button className="btn sec" type="button" disabled={pending} onClick={() => correr(() => descartarYape(avisoId, motivo))}>
-            Descartar
+          <button className="btn sec" type="button" disabled={pending} onClick={() => correr(() => descartar(avisoId, motivo))}>
+            {tipo === "constancia" ? "Rechazar" : "Descartar"}
           </button>
           <button className="btn sec" type="button" disabled={pending} onClick={() => setDescartando(false)}>
             Volver
@@ -59,7 +73,7 @@ export default function ResolverYape({ avisoId, puedeAplicar }: { avisoId: numbe
         </div>
       ) : (
         <button className="btn sec" type="button" disabled={pending} onClick={() => setDescartando(true)}>
-          No es de un préstamo…
+          {tipo === "constancia" ? "Rechazar…" : "No es de un préstamo…"}
         </button>
       )}
       {error && (

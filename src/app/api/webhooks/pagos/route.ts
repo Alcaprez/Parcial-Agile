@@ -5,6 +5,8 @@ import { registrarPagoTx } from "@/lib/pagos";
 import { notificarPago } from "@/lib/correo";
 import { interpretarEventoNotipagos, verificarFirmaNotipagos } from "@/lib/notipagos";
 import { procesarAvisoYapeTx } from "@/lib/yapes";
+import { interpretarConstancia } from "@/lib/constancias";
+import { registrarConstanciaTx } from "@/lib/transferencias";
 
 type UsuarioTx = Parameters<typeof registrarPagoTx>[1];
 
@@ -98,6 +100,31 @@ function verificarYNormalizar(req: NextRequest, rawBody: string): Verificacion {
 
 export async function POST(req: NextRequest) {
   const rawBody = await req.text();
+
+  // Constancia de transferencia reenviada por el cliente (script de Gmail). No es un pago: queda
+  // "por verificar" hasta que el administrador la compare con su banco.
+  if (req.nextUrl.searchParams.get("origen") === "constancia") {
+    const secreto = process.env.WEBHOOK_GMAIL_SECRET ?? "";
+    const token = req.headers.get("x-webhook-secret") ?? "";
+    if (!secreto || !compararSeguro(token, secreto)) {
+      return NextResponse.json({ ok: false, error: "No autorizado" }, { status: 401 });
+    }
+    let leida: ReturnType<typeof interpretarConstancia>;
+    try {
+      leida = interpretarConstancia(JSON.parse(rawBody));
+    } catch {
+      return NextResponse.json({ ok: false, error: "Payload inválido" }, { status: 400 });
+    }
+    if (!leida.ok) return NextResponse.json({ ok: false, error: leida.motivo }, { status: 400 });
+    const constancia = leida.constancia;
+    try {
+      const r = await withTransaction((q) => registrarConstanciaTx(q, constancia));
+      return NextResponse.json({ ok: true, ...r });
+    } catch (err) {
+      console.error("[webhook pagos] constancia:", err);
+      return NextResponse.json({ ok: false, error: "Error interno" }, { status: 500 });
+    }
+  }
 
   if (process.env.WEBHOOK_DEBUG === "true") {
     console.log("[webhook pagos]", req.nextUrl.searchParams.get("origen"), rawBody);
