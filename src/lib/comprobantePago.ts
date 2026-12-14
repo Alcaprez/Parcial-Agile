@@ -23,7 +23,7 @@ export type DatosComprobante = {
   tipoDoc: string;
   documento: string;
   cajero: string;
-  /** Correo de la solicitud: a donde se envía el comprobante. */
+  /** Correo actual del cliente (su ficha): a donde se envía el comprobante. */
   correo: string;
   saldoDespues: number;
   cuotaCancelada: boolean;
@@ -65,7 +65,7 @@ export async function cargarComprobante(pagoId: number): Promise<DatosComprobant
     `SELECT p.id, p.solicitud_id, p.comprobante, p.monto, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia,
             p.efectivo_recibido, to_char(p.fecha_pago, 'YYYY-MM-DD') AS fecha_pago, p.pagado_en,
             cu.id AS cuota_id, cu.numero, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
-            s.plazo_meses, s.codigo AS sol_codigo, s.correo, ag.nombre AS agencia,
+            s.plazo_meses, s.codigo AS sol_codigo, c.correo, ag.nombre AS agencia,
             CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS cliente,
             CASE WHEN c.tipo = 'persona' THEN 'DNI' ELSE 'RUC' END AS tipo_doc,
             COALESCE(c.dni, c.ruc) AS documento, u.nombre AS cajero

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { withTransaction } from "@/lib/db";
 import { registrarPagoTx } from "@/lib/pagos";
 import { notificarPago } from "@/lib/correo";
@@ -194,7 +194,11 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    if (resultado.conciliado && resultado.nuevo) await notificarPago(resultado.pagoId);
+    // El correo sale después de responder: los avisos de pago exigen respuesta rápida.
+    if (resultado.conciliado && resultado.nuevo) {
+      const pagoId = resultado.pagoId;
+      after(() => notificarPago(pagoId));
+    }
     return NextResponse.json({ ok: true, ...resultado });
   } catch (err) {
     console.error("[webhook pagos] error:", err);

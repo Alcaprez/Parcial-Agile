@@ -2,6 +2,7 @@
 
 import crypto from "node:crypto";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import QRCode from "qrcode";
 import { query, withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
@@ -66,8 +67,12 @@ export async function registrarPago(
     );
     if (!r.ok) return r;
     destino = `/prestamos/${r.solicitudId}/comprobante/${r.pagoId}`;
-    // Ya confirmado el pago: el aviso por correo nunca lo hace fallar.
-    if (!r.repetido) await notificarPago(r.pagoId);
+    // Ya confirmado el pago, el correo sale después de responder: el cajero no espera al servidor de
+    // correo y un fallo del correo nunca afecta al pago.
+    if (!r.repetido) {
+      const pagoId = r.pagoId;
+      after(() => notificarPago(pagoId));
+    }
   } catch (err) {
     // Mismo formulario enviado dos veces a la vez: el segundo choca con la clave única.
     if ((err as { code?: string }).code === "23505") {

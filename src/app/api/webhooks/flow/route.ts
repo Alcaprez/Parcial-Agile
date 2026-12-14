@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { withTransaction } from "@/lib/db";
 import { registrarPagoTx } from "@/lib/pagos";
 import { consultarEstadoFlow, FLOW_PAGADO } from "@/lib/flow";
@@ -94,8 +94,11 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    // El correo sale después de confirmar la transacción y solo la primera vez (Flow puede reintentar el aviso).
-    if (resultado.registrado && resultado.nuevo) await notificarPago(resultado.pagoId);
+    // El correo sale después de responder a Flow y solo la primera vez (Flow puede reintentar el aviso).
+    if (resultado.registrado && resultado.nuevo) {
+      const pagoId = resultado.pagoId;
+      after(() => notificarPago(pagoId));
+    }
     return NextResponse.json({ ok: true, ...resultado });
   } catch (err) {
     // 500 para que Flow reintente la notificación.
