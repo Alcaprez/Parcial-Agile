@@ -1,4 +1,5 @@
 import { query } from "./db";
+import { aplicarJudicialAutomatico } from "./judicial";
 import type { ClienteExistente } from "@/app/actions/clientes";
 
 export type ClienteFila = {
@@ -19,8 +20,9 @@ const NOMBRE_SQL = `CASE WHEN c.tipo = 'persona'
 /**
  * Estado del cliente calculado al momento (mismas reglas que `recalcular_estado_cliente`), para no
  * depender de la columna guardada, que solo se actualiza al pagar y puede quedar desfasada.
- * Judicial: tiene un préstamo enviado a vía judicial que aún tiene cuotas impagas.
- * Extrajudicial: cuota vencida impaga de un préstamo decidido hace más de 12 meses.
+ * Judicial: tiene un préstamo en vía judicial (pasa solo al cumplir un año sin pagar) con cuotas impagas.
+ * Extrajudicial: cuota vencida impaga de un préstamo registrado hace más de 12 meses (fecha de
+ * registro; en préstamos antiguos sin ella, la de aprobación).
  * Moroso: cualquier otra cuota vencida impaga. En Orden: el resto.
  */
 export const ESTADO_CLIENTE_SQL = `(
@@ -33,7 +35,8 @@ export const ESTADO_CLIENTE_SQL = `(
       SELECT 1 FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
        WHERE s.cliente_id = c.id AND cu.estado <> 'Pagada'
          AND cu.vencimiento < (now() AT TIME ZONE 'America/Lima')::date
-         AND s.decidido_en IS NOT NULL AND s.decidido_en < (now() - INTERVAL '12 months')
+         AND COALESCE(s.fecha_registro, (s.decidido_en AT TIME ZONE 'America/Lima')::date)
+             < ((now() AT TIME ZONE 'America/Lima')::date - INTERVAL '12 months')
     ) THEN 'Extrajudicial'
     WHEN EXISTS (
       SELECT 1 FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
@@ -71,6 +74,8 @@ export async function buscarClientes(
   texto: string,
   agenciaId: number | null = null,
 ): Promise<ClienteFila[]> {
+  // Estado al día: los que cumplieron un año sin pagar pasan antes a vía judicial.
+  await aplicarJudicialAutomatico(query);
   const q = texto.trim().replace(/\s+/g, " ").slice(0, 100);
   const params: unknown[] = [];
   const condiciones: string[] = [];

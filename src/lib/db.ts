@@ -159,6 +159,10 @@ ALTER TABLE cuotas ADD COLUMN IF NOT EXISTS pagada_en DATE;
 ALTER TABLE solicitudes
   ADD COLUMN IF NOT EXISTS judicial_en  TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS judicial_por INTEGER REFERENCES usuarios(id);
+-- Fecha de registro del préstamo: libre (puede ser de hace años). El cronograma parte de ella y los
+-- pagos no pueden ser anteriores. NULL en préstamos antiguos: se usa la fecha de aprobación.
+-- judicial_por NULL con judicial_en = pasó solo a vía judicial (un año sin pagar).
+ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS fecha_registro DATE;
 
 CREATE SEQUENCE IF NOT EXISTS pagos_comprobante_seq;
 CREATE TABLE IF NOT EXISTS pagos (
@@ -228,8 +232,8 @@ BEGIN
      WHERE s.cliente_id    = p_cliente_id
        AND cu.vencimiento  < hoy
        AND cu.estado      <> 'Pagada'
-       AND s.decidido_en  IS NOT NULL
-       AND s.decidido_en  < (now() - INTERVAL '12 months')
+       AND COALESCE(s.fecha_registro, (s.decidido_en AT TIME ZONE 'America/Lima')::date)
+           < (hoy - INTERVAL '12 months')
   ) INTO tiene_ext;
 
   IF tiene_ext THEN

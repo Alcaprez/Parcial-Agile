@@ -93,7 +93,11 @@ export default async function NuevaSolicitud({ params }: { params: Promise<{ id:
           hasta que se libere capital.
         </div>
       ) : (
-        <SolicitudForm clienteId={c.id} disponible={lim.disponible} />
+        <SolicitudForm
+          clienteId={c.id}
+          disponible={lim.disponible}
+          hoy={new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" })}
+        />
       )}
 
       <div className="acciones">

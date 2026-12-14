@@ -9,6 +9,7 @@ import {
   TASA_MENSUAL,
   acotarPlazo,
   montoMinimoParaPlazo,
+  parseFechaRegistro,
   parseMonto,
   parsePlazo,
   solicitudVacia,
@@ -19,19 +20,17 @@ import { soles } from "@/lib/formato";
 import TablaCronograma from "@/components/TablaCronograma";
 import type { Errores } from "@/lib/validators";
 
-function hoyISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 export default function SolicitudForm({
   clienteId,
   disponible,
+  hoy,
 }: {
   clienteId: number;
   disponible: number;
+  /** Hoy en Lima (YYYY-MM-DD): valor inicial de la fecha de registro. */
+  hoy: string;
 }) {
-  const [v, setV] = useState<SolicitudInput>(solicitudVacia);
+  const [v, setV] = useState<SolicitudInput>({ ...solicitudVacia, fechaRegistro: hoy });
   const [errores, setErrores] = useState<Errores>({});
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -39,12 +38,18 @@ export default function SolicitudForm({
   const monto = parseMonto(v.monto);
   const plazo = parsePlazo(v.plazo);
   // Simula solo con datos válidos: monto dentro del disponible y plazo de 1 a 50 con S/ 1 de capital por mes.
+  const fechaRegistro = parseFechaRegistro(v.fechaRegistro);
   const simulable =
-    monto !== null && monto <= disponible && plazo !== null && monto >= montoMinimoParaPlazo(plazo);
+    monto !== null &&
+    monto <= disponible &&
+    plazo !== null &&
+    monto >= montoMinimoParaPlazo(plazo) &&
+    fechaRegistro !== null;
 
+  // El cronograma parte de la fecha de registro (libre: puede ser de hace años).
   const cronograma = useMemo(
-    () => (simulable ? generarCronograma(monto, plazo, TASA_MENSUAL, hoyISO()) : null),
-    [simulable, monto, plazo],
+    () => (simulable ? generarCronograma(monto, plazo, TASA_MENSUAL, fechaRegistro) : null),
+    [simulable, monto, plazo, fechaRegistro],
   );
 
   function cambiar(name: keyof SolicitudInput, valor: string) {
@@ -160,6 +165,23 @@ export default function SolicitudForm({
             )}
           </div>
 
+          <div className="campo">
+            <label htmlFor="fechaRegistro">Fecha de registro del préstamo *</label>
+            <input
+              id="fechaRegistro"
+              type="date"
+              value={v.fechaRegistro}
+              onChange={(e) => cambiar("fechaRegistro", e.target.value)}
+              className={errores.fechaRegistro ? "invalido" : ""}
+              aria-invalid={Boolean(errores.fechaRegistro)}
+            />
+            {errores.fechaRegistro ? (
+              <span className="error">{errores.fechaRegistro}</span>
+            ) : (
+              <span className="ayuda">Libre: puede ser de años atrás. Las cuotas vencen desde esta fecha.</span>
+            )}
+          </div>
+
           <div className="campo" style={{ gridColumn: "1 / -1" }}>
             <label htmlFor="finalidad">Finalidad del préstamo *</label>
             <input
@@ -218,7 +240,7 @@ export default function SolicitudForm({
             </div>
           </details>
           <p className="ayuda" style={{ marginBottom: 0 }}>
-            Las fechas definitivas se fijan cuando el administrador apruebe la solicitud.
+            Las cuotas vencen mes a mes desde la fecha de registro, también al aprobarse la solicitud.
           </p>
         </div>
       )}

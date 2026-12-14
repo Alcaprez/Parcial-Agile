@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { query } from "@/lib/db";
 import { ESTADO_CLIENTE_SQL } from "@/lib/clientes";
+import { aplicarJudicialAutomatico } from "@/lib/judicial";
 import { estiloEstadoCliente } from "@/lib/estadoCliente";
 import { usuarioActual } from "@/lib/session";
 import ReintentarBtn from "@/components/ReintentarBtn";
@@ -54,6 +55,8 @@ export default async function ClienteDetalle({
 
   let c: Cliente | undefined;
   try {
+    // Estado al día: si algún préstamo cumplió un año sin pagar, pasa antes a vía judicial.
+    await aplicarJudicialAutomatico(query);
     const rows = await query<Cliente>(
       `SELECT c.*, a.nombre AS agencia, ${ESTADO_CLIENTE_SQL} AS estado
          FROM clientes c JOIN agencias a ON a.id = c.agencia_id

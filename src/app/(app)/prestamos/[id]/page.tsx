@@ -8,7 +8,6 @@ import { ETIQUETA_COLOR, claseFila, fechaCorta } from "@/lib/etiquetasCobranza";
 import { ETIQUETA_MEDIO } from "@/lib/pagoValidacion";
 import { finDeMes, inicioMesSiguiente } from "@/lib/mora";
 import PagoForm from "./PagoForm";
-import JudicialBtn from "./JudicialBtn";
 import PagarTodoBtn from "./PagarTodoBtn";
 
 export const metadata = { title: "Préstamo — ALGARROBO" };
@@ -50,7 +49,6 @@ export default async function PrestamoDetalleHtml({
   const siguienteCuota = p.cuotas.find((c) => !c.pagada);
   const aPagar =
     cobra && siguienteCuota && String(siguienteCuota.cuotaId) === sp.pagar ? siguienteCuota : undefined;
-  const hayMora = p.cuotas.some((c) => !c.pagada && c.vencimiento < p.hoy);
   // Cancelar todo: hay al menos una cuota pendiente y no está abierto el cobro de una cuota.
   const pendientes = p.cuotas.filter((c) => !c.pagada);
   // Pagar varias cuotas (o todas): botón sobre el cronograma, visible también con el cobro de una cuota abierto.
@@ -66,7 +64,6 @@ export default async function PrestamoDetalleHtml({
       deuda: c.deuda.deuda,
     })),
   };
-  const puedeJudicial = user.rol === "administrador" && user.agenciaId === p.agenciaId && hayMora && !p.judicialEn;
 
   return (
     <>
@@ -78,15 +75,12 @@ export default async function PrestamoDetalleHtml({
         {!cobra && !esJudicial && " · solo lectura (no es de su sucursal o su rol no cobra)"}
       </p>
 
-      {sp.judicial === "1" && (
-        <div className="aviso ok" role="status">
-          El préstamo pasó a vía judicial.
-        </div>
-      )}
       {esJudicial && p.judicialEn && (
         <div className="aviso warn" role="status">
-          Préstamo en vía judicial desde el {fechaLima(p.judicialEn)}. Sus cuotas no se muestran ni se cobran
-          desde el sistema.
+          Préstamo en vía judicial desde el{" "}
+          {p.judicialEn.toLocaleDateString("es-PE", { timeZone: "America/Lima" })}
+          {p.judicialAuto && " (pasó automáticamente: un año sin pagar)"}. Sus cuotas no se muestran ni se
+          cobran desde el sistema.
         </div>
       )}
 
@@ -111,6 +105,12 @@ export default async function PrestamoDetalleHtml({
             <dt>Plazo</dt>
             <dd>{p.plazo} meses</dd>
           </div>
+          {p.fechaRegistro && (
+            <div>
+              <dt>Fecha de registro</dt>
+              <dd>{fechaCorta(p.fechaRegistro)}</dd>
+            </div>
+          )}
           {p.aprobadoEn && (
             <div>
               <dt>Aprobado</dt>
@@ -124,11 +124,6 @@ export default async function PrestamoDetalleHtml({
             </dd>
           </div>
         </dl>
-        {puedeJudicial && (
-          <div className="acciones">
-            <JudicialBtn solicitudId={p.id} codigo={p.codigo} />
-          </div>
-        )}
       </div>
 
       {aPagar && (

@@ -4,10 +4,12 @@ import { redirect } from "next/navigation";
 import { withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
 import { ESTADO_CLIENTE_SQL } from "@/lib/clientes";
+import { aplicarJudicialAutomatico } from "@/lib/judicial";
 import {
   LIMITE_CLIENTE,
   TASA_MENSUAL,
   normalizarSolicitud,
+  parseFechaRegistro,
   parseMonto,
   parsePlazo,
   validarSolicitud,
@@ -46,6 +48,7 @@ export async function crearSolicitud(
 
   const monto = parseMonto(datos.monto)!;
   const plazo = parsePlazo(datos.plazo)!;
+  const fechaRegistro = parseFechaRegistro(datos.fechaRegistro)!;
 
   let salida: Salida;
   try {
@@ -58,6 +61,7 @@ export async function crearSolicitud(
       if (!c[0]) return { tipo: "noexiste" };
 
       // Solo un cliente "En Orden" (sin cuotas vencidas) puede pedir un préstamo nuevo.
+      await aplicarJudicialAutomatico(q);
       const est = await q<{ estado: string }>(
         `SELECT ${ESTADO_CLIENTE_SQL} AS estado FROM clientes c WHERE c.id = $1`,
         [clienteId],
@@ -78,8 +82,8 @@ export async function crearSolicitud(
 const ins = await q<{ codigo: string }>(
   `INSERT INTO solicitudes
      (cliente_id, agencia_id, monto, plazo_meses, tasa_mensual, finalidad, observaciones,
-      telefono, correo, creado_por)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      telefono, correo, creado_por, fecha_registro)
+   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date)
    RETURNING codigo`,
   [
     clienteId,
@@ -92,6 +96,7 @@ const ins = await q<{ codigo: string }>(
     c[0].telefono,
     c[0].correo,
     user.id,
+    fechaRegistro,
   ],
 );
       return { tipo: "ok", codigo: ins[0].codigo };

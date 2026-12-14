@@ -11,6 +11,12 @@ import { puedeCobrar, type UsuarioLista } from "./prestamos";
 import { bloquearCaja, cajaCerrada } from "./caja";
 import { elegirCuotas, planCancelacion } from "./cancelacion";
 import { igvDe } from "./igv";
+import { aplicarJudicialAutomatico } from "./judicial";
+import { fechaCorta } from "./etiquetasCobranza";
+
+/** El pago no puede tener fecha anterior a la fecha de registro del préstamo. */
+export const mensajeAntesDeRegistro = (fechaRegistro: string) =>
+  `El préstamo se registró con fecha ${fechaCorta(fechaRegistro)}: el pago no puede ser anterior a esa fecha.`;
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 
@@ -36,6 +42,8 @@ export const MENSAJE_JUDICIAL = "Este préstamo está en vía judicial: sus cuot
  * ya estaban en camino (Yape o transferencia de un cobro creado antes) se siguen registrando.
  */
 export async function cuotaEnJudicialTx(q: Q, cuotaId: number): Promise<boolean> {
+  // Primero, si ya cumplió un año sin pagar, pasa a vía judicial.
+  await aplicarJudicialAutomatico(q, { cuotaId });
   const r = await q<{ judicial: boolean }>(
     `SELECT s.judicial_en IS NOT NULL AS judicial
        FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
@@ -88,8 +96,15 @@ export async function registrarPagoTx(
   if (!cuotaRef[0]) return { ok: false, mensaje: "La cuota ya no existe." };
 
   // Serializa todos los pagos del préstamo antes de bloquear una cuota específica.
-  const solicitudes = await q<{ id: number; agencia_id: number; estado: string; cliente_id: number }>(
-    "SELECT id, agencia_id, estado, cliente_id FROM solicitudes WHERE id = $1 FOR UPDATE",
+  const solicitudes = await q<{
+    id: number;
+    agencia_id: number;
+    estado: string;
+    cliente_id: number;
+    fecha_registro: string | null;
+  }>(
+    `SELECT id, agencia_id, estado, cliente_id, to_char(fecha_registro, 'YYYY-MM-DD') AS fecha_registro
+       FROM solicitudes WHERE id = $1 FOR UPDATE`,
     [cuotaRef[0].solicitud_id],
   );
   const solicitud = solicitudes[0];
@@ -103,6 +118,10 @@ export async function registrarPagoTx(
   const hoy = (
     await q<{ hoy: string }>("SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy")
   )[0].hoy;
+  // La fecha de pago (hoy) no puede ser anterior a la fecha de registro del préstamo.
+  if (solicitud.fecha_registro && hoy < solicitud.fecha_registro) {
+    return { ok: false, mensaje: mensajeAntesDeRegistro(solicitud.fecha_registro) };
+  }
   await cerrarCuotasCubiertas(q, solicitud.id, hoy);
 
   const c = await q<{
@@ -242,35 +261,6 @@ async function cerrarCuotasCubiertas(q: Q, solicitudId: number, hoy: string): Pr
   }
 }
 
-/** Pasa un préstamo moroso a vía judicial (solo administrador de la sucursal). */
-export async function pasarAJudicialTx(
-  q: Q,
-  user: UsuarioLista & { id: number },
-  solicitudId: number,
-): Promise<{ ok: true } | { ok: false; mensaje: string }> {
-  if (user.rol !== "administrador" || user.agenciaId === null) {
-    return { ok: false, mensaje: "Solo el administrador de la sucursal puede enviar un préstamo a vía judicial." };
-  }
-  const s = await q<{ agencia_id: number; judicial_en: Date | null; estado: string }>(
-    "SELECT agencia_id, judicial_en, estado FROM solicitudes WHERE id = $1 FOR UPDATE",
-    [solicitudId],
-  );
-  const r = s[0];
-  if (!r || r.estado !== "Aprobada") return { ok: false, mensaje: "El préstamo no existe." };
-  if (r.agencia_id !== user.agenciaId) return { ok: false, mensaje: "Solo puede gestionar préstamos de su sucursal." };
-  if (r.judicial_en) return { ok: false, mensaje: "El préstamo ya está en vía judicial." };
-
-  const mor = await q<{ n: number }>(
-    `SELECT count(*)::int AS n FROM cuotas
-      WHERE solicitud_id = $1 AND estado <> 'Pagada'
-        AND vencimiento < (now() AT TIME ZONE 'America/Lima')::date`,
-    [solicitudId],
-  );
-  if (mor[0].n === 0) return { ok: false, mensaje: "Solo se puede enviar a vía judicial un préstamo moroso." };
-
-  await q("UPDATE solicitudes SET judicial_en = now(), judicial_por = $2 WHERE id = $1", [solicitudId, user.id]);
-  return { ok: true };
-}
 export type Cancelacion =
   | { ok: true; solicitudId: number; pagoIds: number[]; repetido?: boolean }
   | { ok: false; mensaje: string; errores?: ErroresPago };
@@ -305,6 +295,7 @@ export async function cancelarPrestamoTx(
   );
   if (previos.length > 0) return { ok: true, solicitudId, pagoIds: previos.map((p) => p.id), repetido: true };
 
+  await aplicarJudicialAutomatico(q, { solicitudId });
   const sol = await q<{ id: number; agencia_id: number; estado: string; judicial: boolean }>(
     "SELECT id, agencia_id, estado, judicial_en IS NOT NULL AS judicial FROM solicitudes WHERE id = $1 FOR UPDATE",
     [solicitudId],
