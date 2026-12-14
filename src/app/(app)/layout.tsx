@@ -18,7 +18,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <nav>
         <Link href="/prestamos">Préstamos</Link>
         <Link href="/caja">Caja</Link>
-        {user.rol !== "agente" && <Link href="/yapes">Yapes</Link>}
+        <Link href="/yapes">{user.rol === "agente" ? "Devoluciones" : "Yapes"}</Link>
         {user.rol === "dueno" && <Link href="/dashboard">Dashboard</Link>}
         {user.rol !== "dueno" && <Link href="/clientes">Clientes</Link>}
         {user.rol === "agente" && <Link href="/clientes/nuevo">Registrar cliente</Link>}

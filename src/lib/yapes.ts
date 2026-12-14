@@ -6,10 +6,24 @@
 import crypto from "node:crypto";
 import type { QueryResultRow } from "pg";
 import type { UsuarioLista } from "./consulta";
+import { bloquearCaja, cajaCerrada, hoyLima, totalEfectivo } from "./caja";
+import {
+  ETIQUETA_ESTADO,
+  estadoDevolucion,
+  puedeAprobar,
+  puedeDevolver,
+  validarRechazo,
+  validarRegistro,
+  validarSolicitud,
+  type ErroresDevolucion,
+  type MedioDevolucion,
+} from "./devolucion";
 import { calcularDeuda } from "./mora";
 import { repartirYape } from "./notipagos";
 import { registrarPagoTx } from "./pagos";
 import { puedeCobrar } from "./prestamos";
+
+const soles = (c: number) => `S/ ${(c / 100).toFixed(2)}`;
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 type UsuarioTx = UsuarioLista & { id: number };
@@ -153,6 +167,7 @@ export async function procesarAvisoYapeTx(q: Q, aviso: AvisoYape): Promise<Resul
 }
 
 export type ResultadoGestion = { ok: true; pagoId?: number; solicitudId?: number } | { ok: false; mensaje: string };
+export type ResultadoDevolucion = { ok: true } | { ok: false; mensaje: string; errores?: ErroresDevolucion };
 
 /** El administrador aplica un Yape sin asignar a la cuota pendiente más antigua de un préstamo. */
 export async function aplicarAvisoTx(
@@ -231,19 +246,168 @@ export async function descartarAvisoTx(q: Q, user: UsuarioTx, avisoId: number, m
 }
 
 /** Se devolvió al cliente lo que yapeó de más. Lo marca el administrador de la sucursal o el dueño. */
-export async function marcarExcesoDevueltoTx(q: Q, user: UsuarioTx, avisoId: number): Promise<ResultadoGestion> {
-  const fila = (
-    await q<{ agencia_id: number; exceso: string; devuelto_en: Date | null }>(
-      `SELECT p.agencia_id, ay.exceso, ay.devuelto_en
+type FilaDevolucion = {
+  agencia_id: number;
+  cobrador_id: number;
+  exceso: string;
+  solicitado_por: number | null;
+  solicitado_en: Date | null;
+  solicitado_medio: MedioDevolucion | null;
+  aprobado_en: Date | null;
+  devuelto_en: Date | null;
+};
+
+/** Bloquea el aviso y trae lo necesario para decidir la devolución; el cobrador es quien registró el pago. */
+async function filaDevolucion(q: Q, avisoId: number): Promise<FilaDevolucion | undefined> {
+  return (
+    await q<FilaDevolucion>(
+      `SELECT p.agencia_id, p.registrado_por AS cobrador_id, ay.exceso, ay.solicitado_por, ay.solicitado_en,
+              ay.solicitado_medio, ay.aprobado_en, ay.devuelto_en
          FROM avisos_yape ay JOIN pagos p ON p.id = ay.pago_id
         WHERE ay.id = $1 FOR UPDATE OF ay`,
       [avisoId],
     )
   )[0];
+}
+
+/** Paso 1: el cajero que hizo el cobro pide devolver el exceso y dice por qué medio. */
+export async function solicitarDevolucionTx(
+  q: Q,
+  user: UsuarioTx,
+  avisoId: number,
+  medio: string,
+  nota: string,
+): Promise<ResultadoDevolucion> {
+  const v = validarSolicitud(medio, nota);
+  if (!v.ok) return { ok: false, mensaje: "Revise los datos de la devolución.", errores: v.errores };
+  const fila = await filaDevolucion(q, avisoId);
   if (!fila || Number(fila.exceso) <= 0) return { ok: false, mensaje: "Ese Yape no tiene exceso por devolver." };
-  const permitido = user.rol === "dueno" || (user.rol === "administrador" && user.agenciaId === fila.agencia_id);
-  if (!permitido) return { ok: false, mensaje: "Solo el administrador de la sucursal o el dueño pueden marcarlo." };
-  if (fila.devuelto_en) return { ok: false, mensaje: "El exceso ya figura como devuelto." };
-  await q("UPDATE avisos_yape SET devuelto_por = $1, devuelto_en = now() WHERE id = $2", [user.id, avisoId]);
+  const sinPermiso = puedeDevolver(user, fila.cobrador_id);
+  if (sinPermiso) return { ok: false, mensaje: sinPermiso };
+  const estado = estadoDevolucion(fila);
+  if (estado !== "PENDIENTE") return { ok: false, mensaje: `La devolución ya está en estado «${ETIQUETA_ESTADO[estado]}».` };
+
+  await q(
+    `UPDATE avisos_yape SET solicitado_por = $1, solicitado_en = now(), solicitado_medio = $2, solicitado_nota = $3
+      WHERE id = $4`,
+    [user.id, v.medio, v.nota, avisoId],
+  );
+  return { ok: true };
+}
+
+/**
+ * El cajero retira su solicitud (esperando aprobación o ya aprobada, mientras no haya devuelto nada)
+ * para pedirla por otro medio; la nueva solicitud necesita otra aprobación.
+ */
+export async function cancelarSolicitudTx(q: Q, user: UsuarioTx, avisoId: number): Promise<ResultadoDevolucion> {
+  const fila = await filaDevolucion(q, avisoId);
+  if (!fila || Number(fila.exceso) <= 0) return { ok: false, mensaje: "Ese Yape no tiene exceso por devolver." };
+  const sinPermiso = puedeDevolver(user, fila.cobrador_id);
+  if (sinPermiso) return { ok: false, mensaje: sinPermiso };
+  const estado = estadoDevolucion(fila);
+  if (estado !== "SOLICITADA" && estado !== "APROBADA") {
+    return { ok: false, mensaje: `No hay una solicitud que cambiar: está «${ETIQUETA_ESTADO[estado]}».` };
+  }
+  await q(
+    `UPDATE avisos_yape
+        SET solicitado_por = NULL, solicitado_en = NULL, solicitado_medio = NULL, solicitado_nota = NULL,
+            aprobado_por = NULL, aprobado_en = NULL
+      WHERE id = $1`,
+    [avisoId],
+  );
+  return { ok: true };
+}
+
+/** Paso 2: el administrador de la sucursal o el dueño aprueba; si rechaza, vuelve a quedar por solicitar. */
+export async function decidirDevolucionTx(
+  q: Q,
+  user: UsuarioTx,
+  avisoId: number,
+  aprobar: boolean,
+  motivo: string,
+): Promise<ResultadoDevolucion> {
+  const fila = await filaDevolucion(q, avisoId);
+  if (!fila || !fila.solicitado_por || estadoDevolucion(fila) !== "SOLICITADA") {
+    return { ok: false, mensaje: "Esa devolución no está esperando aprobación." };
+  }
+  const sinPermiso = puedeAprobar(user, { solicitado_por: fila.solicitado_por, agencia_id: fila.agencia_id });
+  if (sinPermiso) return { ok: false, mensaje: sinPermiso };
+
+  if (aprobar) {
+    await q("UPDATE avisos_yape SET aprobado_por = $1, aprobado_en = now() WHERE id = $2", [user.id, avisoId]);
+    return { ok: true };
+  }
+  const error = validarRechazo(motivo);
+  if (error) return { ok: false, mensaje: error, errores: { motivo: error } };
+  await q(
+    `UPDATE avisos_yape
+        SET rechazo_motivo = $1, rechazado_por = $2, rechazado_en = now(),
+            solicitado_por = NULL, solicitado_en = NULL, solicitado_medio = NULL, solicitado_nota = NULL
+      WHERE id = $3`,
+    [motivo.trim().slice(0, 300), user.id, avisoId],
+  );
+  return { ok: true };
+}
+
+/**
+ * Paso 3: con la aprobación, el mismo cajero devuelve el dinero por el medio aprobado y lo registra.
+ * En efectivo sale de su caja de hoy: exige que siga abierta y que alcance lo cobrado en efectivo.
+ */
+export async function registrarDevolucionTx(
+  q: Q,
+  user: UsuarioTx,
+  avisoId: number,
+  referencia: string,
+): Promise<ResultadoDevolucion> {
+  const fila = await filaDevolucion(q, avisoId);
+  if (!fila || Number(fila.exceso) <= 0) return { ok: false, mensaje: "Ese Yape no tiene exceso por devolver." };
+  const sinPermiso = puedeDevolver(user, fila.cobrador_id);
+  if (sinPermiso) return { ok: false, mensaje: sinPermiso };
+  const estado = estadoDevolucion(fila);
+  if (estado !== "APROBADA" || !fila.solicitado_medio) {
+    return { ok: false, mensaje: `No se puede registrar: la devolución está «${ETIQUETA_ESTADO[estado]}».` };
+  }
+  const medio = fila.solicitado_medio;
+  const v = validarRegistro(medio, referencia);
+  if (!v.ok) return { ok: false, mensaje: "Revise los datos de la devolución.", errores: v.errores };
+
+  const hoy = await hoyLima(q);
+  if (medio === "efectivo") {
+    // Mismo candado que el cierre: o se registra la salida antes de cerrar, o se ve la caja ya cerrada.
+    await bloquearCaja(q, user.id, hoy);
+    if (await cajaCerrada(q, user.id, hoy)) {
+      return { ok: false, mensaje: "Su caja de hoy ya está cerrada; registre la devolución en efectivo mañana." };
+    }
+    // El dinero sale de lo cobrado hoy en esta caja: no puede salir más de lo que entró.
+    const { totalC } = await totalEfectivo(q, user.id, hoy);
+    const excesoC = Math.round(Number(fila.exceso) * 100);
+    if (excesoC > totalC) {
+      return {
+        ok: false,
+        mensaje: `En su caja de hoy hay ${soles(totalC)} cobrados en efectivo y el exceso es ${soles(excesoC)}. Use «Cambiar medio» para pedirla por Yape o transferencia.`,
+      };
+    }
+  } else {
+    await q("SELECT pg_advisory_xact_lock(hashtext($1))", [`devolucion:${medio}:${v.referencia}`]);
+    const repetida = await q(
+      "SELECT 1 FROM avisos_yape WHERE devuelto_medio = $1 AND devuelto_referencia = $2 LIMIT 1",
+      [medio, v.referencia],
+    );
+    if (repetida.length > 0) {
+      return {
+        ok: false,
+        mensaje: "Revise los datos de la devolución.",
+        errores: { referencia: "Ese número de operación ya se usó en otra devolución." },
+      };
+    }
+  }
+
+  await q(
+    `UPDATE avisos_yape
+        SET devuelto_por = $1, devuelto_en = now(), devuelto_fecha = $2::date,
+            devuelto_medio = $3, devuelto_referencia = $4
+      WHERE id = $5`,
+    [user.id, hoy, medio, v.referencia, avisoId],
+  );
   return { ok: true };
 }

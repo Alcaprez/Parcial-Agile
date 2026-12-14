@@ -105,7 +105,7 @@ export async function armarPdfPago(d: DatosComprobante): Promise<Uint8Array> {
   }
   if ((d.exceso ?? 0) > 0 && d.yapeRecibido != null) {
     fila("Yape recibido", soles(d.yapeRecibido));
-    fila("Exceso a devolver al cliente", `${soles(d.exceso ?? 0)}${d.excesoDevueltoEn ? " (devuelto)" : " (pendiente)"}`);
+    fila("Exceso a devolver al cliente", `${soles(d.exceso ?? 0)}${d.excesoDevueltoEn ? ` (devuelto${d.excesoDevueltoComo ? ` por ${d.excesoDevueltoComo}` : ""})` : " (pendiente)"}`);
   }
   fila(
     d.cuotaCancelada ? "Estado de la cuota" : "Saldo pendiente de la cuota",

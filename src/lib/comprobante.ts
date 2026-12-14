@@ -1,5 +1,6 @@
 // Carga de un comprobante desde la base de datos (lo usan la página y el envío por correo).
 import { query } from "./db";
+import { describirDevolucion } from "./devolucion";
 import type { DatosComprobante } from "./comprobanteVista";
 import { calcularDeuda, moraTrasPago } from "./mora";
 
@@ -15,6 +16,8 @@ type Fila = {
   yape_recibido: string | null;
   exceso: string | null;
   exceso_devuelto_en: Date | null;
+  exceso_devuelto_medio: string | null;
+  exceso_devuelto_ref: string | null;
   fecha_pago: string;
   pagado_en: Date;
   correo_enviado_a: string | null;
@@ -51,7 +54,8 @@ export async function cargarComprobante(solicitudId: number, pagoId: number): Pr
             CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS cliente,
             CASE WHEN c.tipo = 'persona' THEN 'DNI' ELSE 'RUC' END AS tipo_doc,
             COALESCE(c.dni, c.ruc) AS documento, c.correo, u.nombre AS cajero,
-            ay.monto AS yape_recibido, ay.exceso, ay.devuelto_en AS exceso_devuelto_en
+            ay.monto AS yape_recibido, ay.exceso, ay.devuelto_en AS exceso_devuelto_en,
+            ay.devuelto_medio AS exceso_devuelto_medio, ay.devuelto_referencia AS exceso_devuelto_ref
        FROM pagos p
        JOIN cuotas cu ON cu.id = p.cuota_id
        JOIN solicitudes s ON s.id = p.solicitud_id
@@ -105,6 +109,7 @@ export async function cargarComprobante(solicitudId: number, pagoId: number): Pr
       yapeRecibido: f.yape_recibido === null ? null : Number(f.yape_recibido),
       exceso: Number(f.exceso ?? 0),
       excesoDevueltoEn: f.exceso_devuelto_en,
+      excesoDevueltoComo: describirDevolucion(f.exceso_devuelto_medio, f.exceso_devuelto_ref),
       saldoDespues: d.deuda,
       cuotaCancelada,
       mora: cuotaCancelada ? null : moraTrasPago(d, f.fecha_pago),
