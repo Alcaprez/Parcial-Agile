@@ -23,6 +23,8 @@ interface IntencionActiva {
   montoMostrar: string;
   qrDataUrl: string | null;
   flowUrl: string | null;
+  /** El pago se marca solo al llegar el aviso de NotiPagos. */
+  confirmacionAutomatica: boolean;
   claveIdempotencia: string;
   cuentaBanco: string;
 }
@@ -183,6 +185,7 @@ export default function PagoForm({
         montoMostrar: res.montoMostrar,
         qrDataUrl: res.qrDataUrl,
         flowUrl: res.flowUrl,
+        confirmacionAutomatica: res.confirmacionAutomatica,
         claveIdempotencia: res.claveIdempotencia,
         cuentaBanco: res.cuentaBanco,
       });
@@ -456,6 +459,11 @@ export default function PagoForm({
                 <p className="ayuda" style={{ marginTop: 6 }}>
                   Escanee desde Yape e ingrese exactamente <strong>S/ {intencion.montoMostrar}</strong>.
                 </p>
+                {intencion.confirmacionAutomatica && (
+                  <p className="ayuda" style={{ marginTop: 4 }}>
+                    El pago se confirma solo en segundos, apenas llegue el aviso de Yape. No cierre esta ventana.
+                  </p>
+                )}
               </div>
             )}
 

@@ -18,6 +18,7 @@ import {
 import { calcularDeuda, type PagoCuota } from "@/lib/mora";
 import { puedeCobrar } from "@/lib/prestamos";
 import { crearOrdenFlow, flowConfigurado } from "@/lib/flow";
+import { proveedorYape } from "@/lib/notipagos";
 
 export type PagoResultado = { ok: false; mensaje: string; errores?: ErroresPago } | undefined;
 
@@ -109,7 +110,16 @@ export async function crearIntencionPago(datos: {
   }
 
   const qrBase = process.env.YAPE_QR_BASE?.trim();
-  const usaFlow = datos.medio === "yape" && flowConfigurado();
+  // Con YAPE_PROVEEDOR=notipagos se muestra el QR propio de Yape y el pago se confirma con el aviso
+  // de NotiPagos; si no, se usa Flow cuando está configurado (comportamiento anterior).
+  const yapeNotipagos = datos.medio === "yape" && proveedorYape(process.env) === "notipagos";
+  const usaFlow = datos.medio === "yape" && !yapeNotipagos && flowConfigurado();
+  if (yapeNotipagos && !qrBase) {
+    return {
+      ok: false as const,
+      mensaje: "Falta configurar YAPE_QR_BASE (el texto del QR de Yape) para cobrar con NotiPagos.",
+    };
+  }
   if (datos.medio === "yape" && !usaFlow && !qrBase) {
     return {
       ok: false as const,
@@ -233,6 +243,8 @@ export async function crearIntencionPago(datos: {
     montoMostrar: montoDecimal,
     flowUrl,
     qrDataUrl,
+    // Solo se promete confirmación automática si el webhook de NotiPagos tiene su secreto.
+    confirmacionAutomatica: yapeNotipagos && Boolean(process.env.NOTIPAGOS_WEBHOOK_SECRET?.trim()),
     claveIdempotencia: clave,
     cuentaBanco: process.env.CUENTA_BANCARIA_INFO ?? "Cuenta bancaria no configurada",
   };
