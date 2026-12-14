@@ -9,7 +9,7 @@ export type ClienteFila = {
   documento: string;
   telefono: string;
   agencia: string;
-  estado: "En Orden" | "Moroso" | "Extrajudicial";
+  estado: "En Orden" | "Moroso" | "Extrajudicial" | "Judicial";
 };
 
 const NOMBRE_SQL = `CASE WHEN c.tipo = 'persona'
@@ -19,11 +19,16 @@ const NOMBRE_SQL = `CASE WHEN c.tipo = 'persona'
 /**
  * Estado del cliente calculado al momento (mismas reglas que `recalcular_estado_cliente`), para no
  * depender de la columna guardada, que solo se actualiza al pagar y puede quedar desfasada.
+ * Judicial: tiene un préstamo enviado a vía judicial que aún tiene cuotas impagas.
  * Extrajudicial: cuota vencida impaga de un préstamo decidido hace más de 12 meses.
  * Moroso: cualquier otra cuota vencida impaga. En Orden: el resto.
  */
 export const ESTADO_CLIENTE_SQL = `(
   CASE
+    WHEN EXISTS (
+      SELECT 1 FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
+       WHERE s.cliente_id = c.id AND s.judicial_en IS NOT NULL AND cu.estado <> 'Pagada'
+    ) THEN 'Judicial'
     WHEN EXISTS (
       SELECT 1 FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
        WHERE s.cliente_id = c.id AND cu.estado <> 'Pagada'

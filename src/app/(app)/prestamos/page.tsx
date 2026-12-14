@@ -10,7 +10,7 @@ import {
   LIMITE_FILAS,
   type ResultadoLista,
 } from "@/lib/prestamos";
-import { ETIQUETA_COLOR, claseFila, fechaCorta } from "@/lib/etiquetasCobranza";
+import { claseFila, etiquetaEstado, fechaCorta } from "@/lib/etiquetasCobranza";
 import { finDeMes } from "@/lib/mora";
 
 export const metadata = { title: "Préstamos — ALGARROBO" };
@@ -198,7 +198,7 @@ export default async function PrestamosPage({
                       {f.pagada ? "—" : soles(f.deuda.deuda)}
                     </td>
                     <td>
-                      <strong>{ETIQUETA_COLOR[f.color]}</strong>
+                      <strong>{etiquetaEstado(f.color, f.estadoPrestamo)}</strong>
                       {f.pagada && f.pagadaEn && <small>Cuota {f.numero} pagada el {fechaCorta(f.pagadaEn)}</small>}
                       {f.proxNumero !== null && (
                         <small>
@@ -231,4 +231,4 @@ export default async function PrestamosPage({
       )}
     </>
   );
-}
+}
