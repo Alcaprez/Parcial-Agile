@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import { query } from "@/lib/db";
+import { describirDevolucion } from "@/lib/devolucion";
 import { fechaLima, soles } from "@/lib/formato";
 import { usuarioActual } from "@/lib/session";
 import ResolverYape from "./ResolverYape";
@@ -30,6 +31,7 @@ type Exceso = {
   sol_codigo: string;
   cliente: string;
   agencia: string;
+  agencia_id: number;
 };
 
 type Resuelto = {
@@ -41,6 +43,10 @@ type Resuelto = {
   recibido_en: Date;
   motivo: string | null;
   devuelto_en: Date | null;
+  devuelto_medio: string | null;
+  devuelto_referencia: string | null;
+  devuelto_nota: string | null;
+  devuelto_por: string | null;
   pago_id: number | null;
   comprobante: string | null;
   solicitud_id: number | null;
@@ -69,7 +75,7 @@ export default async function YapesPage() {
       ),
       query<Exceso>(
         `SELECT ay.id, ay.monto, ay.exceso, ay.remitente, ay.recibido_en, p.id AS pago_id, p.comprobante,
-                s.id AS solicitud_id, s.codigo AS sol_codigo, ${CLIENTE} AS cliente, ag.nombre AS agencia
+                s.id AS solicitud_id, s.codigo AS sol_codigo, ${CLIENTE} AS cliente, ag.nombre AS agencia, p.agencia_id
            FROM avisos_yape ay
            JOIN pagos p ON p.id = ay.pago_id
            JOIN solicitudes s ON s.id = p.solicitud_id
@@ -81,10 +87,12 @@ export default async function YapesPage() {
       ),
       query<Resuelto>(
         `SELECT ay.id, ay.estado, ay.monto, ay.exceso, ay.remitente, ay.recibido_en, ay.motivo, ay.devuelto_en,
+                ay.devuelto_medio, ay.devuelto_referencia, ay.devuelto_nota, ud.nombre AS devuelto_por,
                 p.id AS pago_id, p.comprobante, s.id AS solicitud_id, s.codigo AS sol_codigo
            FROM avisos_yape ay
            LEFT JOIN pagos p ON p.id = ay.pago_id
            LEFT JOIN solicitudes s ON s.id = p.solicitud_id
+           LEFT JOIN usuarios ud ON ud.id = ay.devuelto_por
           WHERE ay.estado <> 'SIN_ASIGNAR'
           ORDER BY ay.recibido_en DESC LIMIT 15`,
       ),
@@ -179,7 +187,11 @@ export default async function YapesPage() {
                       <strong>{soles(e.exceso)}</strong>
                     </td>
                     <td>
-                      <DevueltoBtn avisoId={e.id} />
+                      <DevueltoBtn
+                        avisoId={e.id}
+                        monto={soles(e.exceso)}
+                        puedeEfectivo={user.rol === "administrador" && user.agenciaId === e.agencia_id}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -217,6 +229,17 @@ export default async function YapesPage() {
                           <Link href={`/prestamos/${r.solicitud_id}/comprobante/${r.pago_id}`}>{r.comprobante}</Link>
                           {Number(r.exceso) > 0 &&
                             ` · exceso ${soles(r.exceso)} ${r.devuelto_en ? "devuelto" : "por devolver"}`}
+                          {r.devuelto_en && (
+                            <>
+                              <br />
+                              <small>
+                                Devuelto {fechaLima(r.devuelto_en)}
+                                {r.devuelto_medio && ` por ${describirDevolucion(r.devuelto_medio, r.devuelto_referencia)}`}
+                                {r.devuelto_por && ` · ${r.devuelto_por}`}
+                                {r.devuelto_nota && ` · ${r.devuelto_nota}`}
+                              </small>
+                            </>
+                          )}
                           {r.motivo && (
                             <>
                               <br />

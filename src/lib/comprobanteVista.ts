@@ -27,6 +27,8 @@ export type DatosComprobante = {
   /** Lo que llegó de más y se devuelve al cliente (0 si nada). */
   exceso?: number;
   excesoDevueltoEn?: Date | string | null;
+  /** "Yape (op. 123456)"; vacío si no se registró el medio. */
+  excesoDevueltoComo?: string;
   saldoDespues: number;
   cuotaCancelada: boolean;
   mora: MoraTrasPago;
@@ -76,7 +78,7 @@ export function filasComprobante(d: DatosComprobante): FilaComprobante[] {
       {
         tipo: "dato",
         etiqueta: "Exceso a devolver al cliente",
-        valor: `${soles(d.exceso ?? 0)} · ${d.excesoDevueltoEn ? `devuelto el ${fechaLima(d.excesoDevueltoEn)}` : "pendiente"}`,
+        valor: `${soles(d.exceso ?? 0)} · ${d.excesoDevueltoEn ? `devuelto el ${fechaLima(d.excesoDevueltoEn)}${d.excesoDevueltoComo ? ` por ${d.excesoDevueltoComo}` : ""}` : "pendiente"}`,
       },
     );
   }

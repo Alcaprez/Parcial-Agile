@@ -6,10 +6,14 @@
 import crypto from "node:crypto";
 import type { QueryResultRow } from "pg";
 import type { UsuarioLista } from "./consulta";
+import { bloquearCaja, cajaCerrada, hoyLima, totalEfectivo } from "./caja";
+import { puedeDevolver, validarDevolucion, type ErroresDevolucion } from "./devolucion";
 import { calcularDeuda } from "./mora";
 import { repartirYape } from "./notipagos";
 import { registrarPagoTx } from "./pagos";
 import { puedeCobrar } from "./prestamos";
+
+const soles = (c: number) => `S/ ${(c / 100).toFixed(2)}`;
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 type UsuarioTx = UsuarioLista & { id: number };
@@ -153,6 +157,7 @@ export async function procesarAvisoYapeTx(q: Q, aviso: AvisoYape): Promise<Resul
 }
 
 export type ResultadoGestion = { ok: true; pagoId?: number; solicitudId?: number } | { ok: false; mensaje: string };
+export type ResultadoDevolucion = { ok: true } | { ok: false; mensaje: string; errores?: ErroresDevolucion };
 
 /** El administrador aplica un Yape sin asignar a la cuota pendiente más antigua de un préstamo. */
 export async function aplicarAvisoTx(
@@ -231,7 +236,22 @@ export async function descartarAvisoTx(q: Q, user: UsuarioTx, avisoId: number, m
 }
 
 /** Se devolvió al cliente lo que yapeó de más. Lo marca el administrador de la sucursal o el dueño. */
-export async function marcarExcesoDevueltoTx(q: Q, user: UsuarioTx, avisoId: number): Promise<ResultadoGestion> {
+/**
+ * Registra cómo se devolvió el exceso de un Yape: medio, número de operación y nota.
+ * En efectivo el dinero sale de la caja de quien lo registra ese día, por eso exige que esa caja siga abierta.
+ */
+export async function marcarExcesoDevueltoTx(
+  q: Q,
+  user: UsuarioTx,
+  avisoId: number,
+  medio: string,
+  referencia: string,
+  nota: string,
+): Promise<ResultadoDevolucion> {
+  const v = validarDevolucion(medio, referencia, nota);
+  if (!v.ok) return { ok: false, mensaje: "Revise los datos de la devolución.", errores: v.errores };
+  const d = v.datos;
+
   const fila = (
     await q<{ agencia_id: number; exceso: string; devuelto_en: Date | null }>(
       `SELECT p.agencia_id, ay.exceso, ay.devuelto_en
@@ -241,9 +261,47 @@ export async function marcarExcesoDevueltoTx(q: Q, user: UsuarioTx, avisoId: num
     )
   )[0];
   if (!fila || Number(fila.exceso) <= 0) return { ok: false, mensaje: "Ese Yape no tiene exceso por devolver." };
-  const permitido = user.rol === "dueno" || (user.rol === "administrador" && user.agenciaId === fila.agencia_id);
-  if (!permitido) return { ok: false, mensaje: "Solo el administrador de la sucursal o el dueño pueden marcarlo." };
+  const sinPermiso = puedeDevolver(user, fila.agencia_id, d.medio);
+  if (sinPermiso) return { ok: false, mensaje: sinPermiso };
   if (fila.devuelto_en) return { ok: false, mensaje: "El exceso ya figura como devuelto." };
-  await q("UPDATE avisos_yape SET devuelto_por = $1, devuelto_en = now() WHERE id = $2", [user.id, avisoId]);
+
+  const hoy = await hoyLima(q);
+  if (d.medio === "efectivo") {
+    // Mismo candado que el cierre: o se registra la salida antes de cerrar, o se ve la caja ya cerrada.
+    await bloquearCaja(q, user.id, hoy);
+    if (await cajaCerrada(q, user.id, hoy)) {
+      return { ok: false, mensaje: "Su caja de hoy ya está cerrada; registre la devolución en efectivo mañana o por Yape/transferencia." };
+    }
+    // El dinero sale de lo cobrado hoy en esta caja: no puede salir más de lo que entró.
+    const { totalC } = await totalEfectivo(q, user.id, hoy);
+    const excesoC = Math.round(Number(fila.exceso) * 100);
+    if (excesoC > totalC) {
+      return {
+        ok: false,
+        mensaje: `En su caja de hoy hay ${soles(totalC)} cobrados en efectivo y el exceso es ${soles(excesoC)}. Devuélvalo por Yape o transferencia.`,
+      };
+    }
+  } else {
+    await q("SELECT pg_advisory_xact_lock(hashtext($1))", [`devolucion:${d.medio}:${d.referencia}`]);
+    const repetida = await q(
+      "SELECT 1 FROM avisos_yape WHERE devuelto_medio = $1 AND devuelto_referencia = $2 LIMIT 1",
+      [d.medio, d.referencia],
+    );
+    if (repetida.length > 0) {
+      return {
+        ok: false,
+        mensaje: "Revise los datos de la devolución.",
+        errores: { referencia: "Ese número de operación ya se usó en otra devolución." },
+      };
+    }
+  }
+
+  await q(
+    `UPDATE avisos_yape
+        SET devuelto_por = $1, devuelto_en = now(), devuelto_fecha = $2::date,
+            devuelto_medio = $3, devuelto_referencia = $4, devuelto_nota = $5
+      WHERE id = $6`,
+    [user.id, hoy, d.medio, d.referencia, d.nota, avisoId],
+  );
   return { ok: true };
 }

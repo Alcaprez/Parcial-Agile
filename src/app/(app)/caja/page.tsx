@@ -21,6 +21,18 @@ type Cobro = {
   cliente: string;
 };
 
+/** Exceso de un Yape devuelto en efectivo desde esta caja: sale dinero, se resta. */
+type DevolucionCaja = {
+  id: number;
+  exceso: string;
+  devuelto_en: Date;
+  pago_id: number;
+  comprobante: string;
+  solicitud_id: number;
+  sol_codigo: string;
+  cliente: string;
+};
+
 type Cierre = {
   id: number;
   usuario_id: number;
@@ -75,6 +87,7 @@ export default async function CajaPage({
 
   let hoy = "";
   let cobros: Cobro[] = [];
+  let devoluciones: DevolucionCaja[] = [];
   let miCierre: Cierre | undefined;
   let cierres: Cierre[] = [];
   let sinCerrar: SinCerrar[] = [];
@@ -92,6 +105,18 @@ export default async function CajaPage({
            JOIN clientes c ON c.id = s.cliente_id
           WHERE p.registrado_por = $1 AND p.medio = 'efectivo' AND p.fecha_pago = $2::date
           ORDER BY p.id`,
+        [user.id, hoy],
+      );
+      devoluciones = await query<DevolucionCaja>(
+        `SELECT ay.id, ay.exceso, ay.devuelto_en, p.id AS pago_id, p.comprobante, s.id AS solicitud_id,
+                s.codigo AS sol_codigo,
+                CASE WHEN c.tipo = 'persona' THEN c.apellidos || ' ' || c.nombres ELSE c.razon_social END AS cliente
+           FROM avisos_yape ay
+           JOIN pagos p ON p.id = ay.pago_id
+           JOIN solicitudes s ON s.id = p.solicitud_id
+           JOIN clientes c ON c.id = s.cliente_id
+          WHERE ay.devuelto_por = $1 AND ay.devuelto_medio = 'efectivo' AND ay.devuelto_fecha = $2::date
+          ORDER BY ay.devuelto_en`,
         [user.id, hoy],
       );
       miCierre = (await query<Cierre>(`${CIERRE_SQL} WHERE cc.usuario_id = $1 AND cc.fecha = $2::date`, [user.id, hoy]))[0];
@@ -132,7 +157,10 @@ export default async function CajaPage({
     );
   }
 
-  const esperado = cobros.reduce((a, c) => a + Math.round(Number(c.monto) * 100), 0) / 100;
+  const esperado =
+    (cobros.reduce((a, c) => a + Math.round(Number(c.monto) * 100), 0) -
+      devoluciones.reduce((a, d) => a + Math.round(Number(d.exceso) * 100), 0)) /
+    100;
 
   return (
     <>
@@ -155,7 +183,7 @@ export default async function CajaPage({
       {tieneCaja && (
         <div className="panel">
           <h2>Mis cobros en efectivo de hoy</h2>
-          {cobros.length === 0 ? (
+          {cobros.length === 0 && devoluciones.length === 0 ? (
             <p className="sub" style={{ margin: "0 0 12px" }}>Hoy no registró cobros en efectivo.</p>
           ) : (
             <div className="tabla-wrap" style={{ marginBottom: 16 }}>
@@ -181,11 +209,28 @@ export default async function CajaPage({
                       <td className="num">{soles(c.monto)}</td>
                     </tr>
                   ))}
+                  {devoluciones.map((d) => (
+                    <tr key={`dev-${d.id}`}>
+                      <td>{fechaLima(d.devuelto_en).split(" ").slice(1).join(" ")}</td>
+                      <td>
+                        Devolución de exceso de Yape ·{" "}
+                        <Link href={`/prestamos/${d.solicitud_id}/comprobante/${d.pago_id}`}>{d.comprobante}</Link>
+                      </td>
+                      <td>{d.sol_codigo}</td>
+                      <td>{d.cliente}</td>
+                      <td className="num" style={{ color: "var(--err)" }}>
+                        − {soles(d.exceso)}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td colSpan={4}>
-                      <strong>Total que debe haber en caja ({cobros.length} cobros)</strong>
+                      <strong>
+                        Total que debe haber en caja ({cobros.length} cobros
+                        {devoluciones.length > 0 && `, ${devoluciones.length} devoluciones`})
+                      </strong>
                     </td>
                     <td className="num">
                       <strong>{soles(esperado)}</strong>

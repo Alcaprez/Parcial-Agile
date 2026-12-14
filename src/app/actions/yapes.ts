@@ -5,7 +5,7 @@ import { after } from "next/server";
 import { withTransaction } from "@/lib/db";
 import { notificarPago } from "@/lib/correo";
 import { usuarioActual, type Rol } from "@/lib/session";
-import { aplicarAvisoTx, descartarAvisoTx, marcarExcesoDevueltoTx, type ResultadoGestion } from "@/lib/yapes";
+import { aplicarAvisoTx, descartarAvisoTx, marcarExcesoDevueltoTx, type ResultadoDevolucion, type ResultadoGestion } from "@/lib/yapes";
 
 export type YapeResultado = ResultadoGestion;
 
@@ -42,6 +42,28 @@ export async function descartarYape(avisoId: number, motivo: string): Promise<Ya
   return ejecutar("descartarYape", avisoId, (q, user) => descartarAvisoTx(q, user, avisoId, String(motivo ?? "")));
 }
 
-export async function marcarExcesoDevuelto(avisoId: number): Promise<YapeResultado> {
-  return ejecutar("marcarExcesoDevuelto", avisoId, (q, user) => marcarExcesoDevueltoTx(q, user, avisoId));
+export async function marcarExcesoDevuelto(
+  avisoId: number,
+  medio: string,
+  referencia: string,
+  nota: string,
+): Promise<ResultadoDevolucion> {
+  const user = await usuarioActual();
+  if (!user) redirect("/login");
+  if (!Number.isInteger(avisoId) || avisoId <= 0) return { ok: false, mensaje: "Yape no válido." };
+  try {
+    return await withTransaction((q) =>
+      marcarExcesoDevueltoTx(
+        q,
+        { id: user.id, rol: user.rol, agenciaId: user.agenciaId },
+        avisoId,
+        String(medio ?? ""),
+        String(referencia ?? ""),
+        String(nota ?? ""),
+      ),
+    );
+  } catch (err) {
+    console.error("marcarExcesoDevuelto:", err);
+    return { ok: false, mensaje: "No se pudo completar por un error del sistema. Intente de nuevo." };
+  }
 }
