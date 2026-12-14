@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { withTransaction } from "@/lib/db";
 import { registrarPagoTx } from "@/lib/pagos";
+import { notificarPago } from "@/lib/correo";
 
 type UsuarioTx = Parameters<typeof registrarPagoTx>[1];
 
@@ -189,9 +190,11 @@ export async function POST(req: NextRequest) {
         conciliado: true as const,
         pagoId: registro.pagoId,
         comprobante: registro.comprobante,
+        nuevo: !registro.repetido,
       };
     });
 
+    if (resultado.conciliado && resultado.nuevo) await notificarPago(resultado.pagoId);
     return NextResponse.json({ ok: true, ...resultado });
   } catch (err) {
     console.error("[webhook pagos] error:", err);

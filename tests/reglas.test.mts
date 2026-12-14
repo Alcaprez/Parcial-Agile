@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { calcularDeuda, colorCuota, colorPrestamo, finDeMes, inicioMesSiguiente, moraTrasPago, simularPago } from "../src/lib/mora.ts";
 import { evaluarCierre, etiquetaDiferencia, puedeRevisar } from "../src/lib/caja.ts";
 import { errorEfectivoRecibido, errorMontoRecibido } from "../src/lib/pagoValidacion.ts";
+import { armarCorreoPago } from "../src/lib/correoPago.ts";
+import { armarPdfPago } from "../src/lib/comprobantePdf.ts";
 
 const pago = (fecha: string, monto: number) => ({ fecha, monto });
 
@@ -245,4 +247,91 @@ test("mora: tras amortizar, la mora se reanuda el mes siguiente sobre el saldo r
   const d = calcularDeuda("2026-12-01", 100, [pago("2026-12-05", 29)], "2027-01-05");
   assert.equal(d.saldo, 75);
   assert.equal(d.mora, 3.75); // 5 días × 1 % de 75
+});
+
+test("correo de pago: incluye monto, desglose, operación y escapa el HTML", () => {
+  const c = armarCorreoPago({
+    comprobante: "REC-000007",
+    cliente: "ANA <b>PEREZ</b>",
+    solicitud: "SOL-0033",
+    agencia: "Trujillo",
+    cuotaNumero: 1,
+    monto: 500,
+    mora: 20.5,
+    cuotaAplicada: 479.5,
+    medio: "yape",
+    referencia: "FLOW-123456",
+    pagadoEn: new Date("2026-12-14T15:00:00Z"),
+    saldoCuota: 1005.33,
+    cuotaPagada: false,
+    urlComprobante: "https://ejemplo.pe/prestamos/5/comprobante/7",
+  });
+  assert.equal(c.asunto, "Pago registrado: cuota 1 de tu préstamo SOL-0033");
+  assert.match(c.texto, /Monto pagado: S\/ 500\.00/);
+  assert.match(c.texto, /aplicado a mora: S\/ 20\.50/);
+  assert.match(c.texto, /N\.º de operación: FLOW-123456/);
+  assert.match(c.texto, /Saldo pendiente de la cuota: S\/ 1005\.33/);
+  assert.match(c.html, /ANA &lt;b&gt;PEREZ&lt;\/b&gt;/);
+  assert.doesNotMatch(c.html, /<b>PEREZ/);
+  assert.match(c.html, /href="https:\/\/ejemplo\.pe\/prestamos\/5\/comprobante\/7"/);
+});
+
+test("correo de pago: efectivo sin operación y cuota pagada, sin enlace", () => {
+  const c = armarCorreoPago({
+    comprobante: "REC-000008",
+    cliente: "Mi Empresa SAC",
+    solicitud: "SOL-0001",
+    agencia: "Piura",
+    cuotaNumero: 3,
+    monto: 100,
+    mora: 0,
+    cuotaAplicada: 100,
+    medio: "efectivo",
+    referencia: null,
+    pagadoEn: new Date("2026-12-14T15:00:00Z"),
+    saldoCuota: 0,
+    cuotaPagada: true,
+    urlComprobante: null,
+  });
+  assert.doesNotMatch(c.texto, /operación/);
+  assert.match(c.texto, /Saldo pendiente de la cuota: Cuota pagada/);
+  assert.doesNotMatch(c.html, /href=/);
+});
+
+const comprobanteBase = {
+  pagoId: 9, solicitudId: 7, comprobante: "REC-000009", monto: 363.33, moraCobrada: 3.63, abonoCuota: 359.7,
+  medio: "efectivo" as const, referencia: null, efectivoRecibido: 400 as number | null,
+  pagadoEn: new Date("2026-12-14T15:00:00Z"), numeroCuota: 2, plazoMeses: 3, vencimiento: "2026-12-10",
+  solicitud: "SOL-0007", agencia: "Trujillo", cliente: "QUISPE MAMANI CARLOS ALBERTO", tipoDoc: "DNI",
+  documento: "45871236", cajero: "Agente Trujillo", correo: "x@correo.com", saldoDespues: 0,
+  cuotaCancelada: true, mora: null as import("../src/lib/mora.ts").MoraTrasPago,
+};
+
+test("PDF del comprobante: genera un PDF válido aunque el nombre tenga caracteres no soportados", async () => {
+  const pdf = await armarPdfPago({ ...comprobanteBase, cliente: "Ñandú Pérez ✓ 山" });
+  assert.equal(new TextDecoder().decode(pdf.slice(0, 5)), "%PDF-");
+  assert.ok(pdf.length > 1000);
+});
+
+test("PDF del comprobante: cubre yape con operación y mora detenida sin errores", async () => {
+  const pdf = await armarPdfPago({
+    ...comprobanteBase,
+    medio: "yape",
+    referencia: "FLOW-123456",
+    efectivoRecibido: null,
+    cuotaCancelada: false,
+    saldoDespues: 120.5,
+    mora: { tipo: "detenida", hasta: "2026-12-31", reanuda: "2027-01-01", saldo: 120.5 },
+  });
+  assert.equal(new TextDecoder().decode(pdf.slice(0, 5)), "%PDF-");
+});
+
+test("correo de pago: menciona el PDF solo si va adjunto", () => {
+  const base = {
+    comprobante: "REC-000010", cliente: "Ana", solicitud: "SOL-0001", agencia: "Piura", cuotaNumero: 1,
+    monto: 10, mora: 0, cuotaAplicada: 10, medio: "efectivo" as const, referencia: null,
+    pagadoEn: new Date("2026-12-14T15:00:00Z"), saldoCuota: 0, cuotaPagada: true, urlComprobante: null,
+  };
+  assert.match(armarCorreoPago({ ...base, conPdf: true }).texto, /en PDF/);
+  assert.doesNotMatch(armarCorreoPago(base).texto, /PDF/);
 });

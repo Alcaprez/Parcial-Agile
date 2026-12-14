@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withTransaction } from "@/lib/db";
 import { registrarPagoTx } from "@/lib/pagos";
 import { consultarEstadoFlow, FLOW_PAGADO } from "@/lib/flow";
+import { notificarPago } from "@/lib/correo";
 
 type UsuarioTx = Parameters<typeof registrarPagoTx>[1];
 
@@ -85,9 +86,16 @@ export async function POST(req: NextRequest) {
         `UPDATE intenciones_pago SET estado = 'PAGADA', pago_id = $1, referencia_recibida = $2 WHERE id = $3`,
         [registro.pagoId, referencia, it.id],
       );
-      return { registrado: true as const, comprobante: registro.comprobante };
+      return {
+        registrado: true as const,
+        comprobante: registro.comprobante,
+        pagoId: registro.pagoId,
+        nuevo: !registro.repetido,
+      };
     });
 
+    // El correo sale después de confirmar la transacción y solo la primera vez (Flow puede reintentar el aviso).
+    if (resultado.registrado && resultado.nuevo) await notificarPago(resultado.pagoId);
     return NextResponse.json({ ok: true, ...resultado });
   } catch (err) {
     // 500 para que Flow reintente la notificación.
