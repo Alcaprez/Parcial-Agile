@@ -51,7 +51,8 @@ export default async function PrestamoDetalleHtml({
   const hayMora = p.cuotas.some((c) => !c.pagada && c.vencimiento < p.hoy);
   // Cancelar todo: hay al menos una cuota pendiente y no está abierto el cobro de una cuota.
   const pendientes = p.cuotas.filter((c) => !c.pagada);
-  const puedePagarTodo = cobra && pendientes.length > 0 && !aPagar && p.totalDeuda > 0;
+  // Pagar varias cuotas (o todas): botón sobre el cronograma, visible también con el cobro de una cuota abierto.
+  const puedePagarTodo = cobra && pendientes.length > 0 && p.totalDeuda > 0;
   const datosPagarTodo = {
     solicitudId: p.id,
     total: p.totalDeuda,
@@ -115,12 +116,9 @@ export default async function PrestamoDetalleHtml({
             </dd>
           </div>
         </dl>
-        {(puedePagarTodo || puedeJudicial) && (
+        {puedeJudicial && (
           <div className="acciones">
-            {puedePagarTodo && (
-              <PagarTodoBtn {...datosPagarTodo} />
-            )}
-            {puedeJudicial && <JudicialBtn solicitudId={p.id} codigo={p.codigo} />}
+            <JudicialBtn solicitudId={p.id} codigo={p.codigo} />
           </div>
         )}
       </div>
@@ -137,19 +135,38 @@ export default async function PrestamoDetalleHtml({
           diasAtraso={aPagar.deuda.diasAtraso}
           hoy={p.hoy}
           apruebaTransferencia={user.rol === "administrador"}
-          // Con una sola cuota pendiente, "toda la cuota" ya es todo el préstamo.
-          pagarTodo={pendientes.length > 1 ? datosPagarTodo : null}
+          // El pago de varias cuotas ya está sobre el cronograma.
+          pagarTodo={null}
         />
       )}
 
-      <h2 style={{ fontSize: 18, margin: "24px 0 8px" }}>Cronograma y estado de cuotas</h2>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+          margin: "24px 0 8px",
+        }}
+      >
+        <h2 style={{ fontSize: 18, margin: 0 }}>Cronograma y estado de cuotas</h2>
+        {puedePagarTodo && (
+          <PagarTodoBtn
+            {...datosPagarTodo}
+            etiqueta={pendientes.length > 1 ? "Pagar varias cuotas o todo el préstamo" : "Pagar el préstamo"}
+          />
+        )}
+      </div>
       <div className="tabla-wrap">
         <table className="tabla">
           <thead>
             <tr>
               <th>N.º</th>
               <th>Vence</th>
-              <th className="num">Cuota S/</th>
+              <th className="num">Capital</th>
+              <th className="num">Interés</th>
+              <th className="num">Cuota</th>
               <th className="num">Pagado</th>
               <th className="num">Mora</th>
               <th className="num">Total a pagar</th>
@@ -162,11 +179,10 @@ export default async function PrestamoDetalleHtml({
               <tr key={c.cuotaId} className={claseFila(c.color)} data-color={c.color}>
                 <td>{c.numero}</td>
                 <td>{fechaCorta(c.vencimiento)}</td>
+                <td className="num">{soles(c.capital)}</td>
+                <td className="num">{soles(c.interes)}</td>
                 <td className="num">
-                  {soles(c.total)}
-                  <small>
-                    cap. {soles(c.capital)} + int. {soles(c.interes)}
-                  </small>
+                  <strong>{soles(c.total)}</strong>
                 </td>
                 <td className="num">{c.deuda.pagado > 0 ? soles(c.deuda.pagado) : "—"}</td>
                 <td className="num">{c.pagada ? "—" : c.deuda.mora > 0 ? soles(c.deuda.mora) : "—"}</td>
@@ -208,7 +224,8 @@ export default async function PrestamoDetalleHtml({
                 <th>Medio</th>
                 <th className="num">Mora</th>
                 <th className="num">A cuota</th>
-                <th className="num">Total</th>
+                <th className="num">IGV (18 %)</th>
+                <th className="num">Total pagado</th>
                 <th>Registró</th>
               </tr>
             </thead>
@@ -226,7 +243,8 @@ export default async function PrestamoDetalleHtml({
                   </td>
                   <td className="num">{soles(g.moraAplicada)}</td>
                   <td className="num">{soles(g.cuotaAplicada)}</td>
-                  <td className="num">{soles(g.monto)}</td>
+                  <td className="num">{g.igv > 0 ? soles(g.igv) : "—"}</td>
+                  <td className="num">{soles((Math.round(g.monto * 100) + Math.round(g.igv * 100)) / 100)}</td>
                   <td>{g.registradoPor}</td>
                 </tr>
               ))}
