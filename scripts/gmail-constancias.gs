@@ -9,7 +9,7 @@
  * Propiedades del script (Configuración del proyecto → Propiedades del script). Nunca escribas los valores aquí:
  *   WEBHOOK_URL     https://<tu-app>.vercel.app/api/webhooks/pagos?origen=constancia
  *   WEBHOOK_SECRET  el mismo valor que WEBHOOK_GMAIL_SECRET en Vercel
- *   CONSULTA        (opcional) búsqueda de Gmail. Por defecto: constancia newer_than:2d
+ *   CONSULTA        (opcional) búsqueda de Gmail. Por defecto: (operación OR operacion) newer_than:2d
  *
  * Luego ejecuta una vez `instalar` y acepta los permisos.
  * Para probar el lector sin enviar nada: abre un correo de constancia, copia su ID de la URL y
@@ -31,7 +31,7 @@ function revisarConstancias() {
   var url = props.getProperty("WEBHOOK_URL");
   var secreto = props.getProperty("WEBHOOK_SECRET");
   if (!url || !secreto) throw new Error("Faltan WEBHOOK_URL o WEBHOOK_SECRET en las propiedades del script.");
-  var consulta = props.getProperty("CONSULTA") || "constancia newer_than:2d";
+  var consulta = props.getProperty("CONSULTA") || "(operación OR operacion) newer_than:2d";
   var hechos = JSON.parse(props.getProperty("CONSTANCIAS_HECHAS") || "[]");
 
   GmailApp.search(consulta, 0, 30).forEach(function (hilo) {
@@ -75,8 +75,11 @@ function leerConstancia(texto, asunto) {
   if (!m || !op) return null;
   var monto = Number(m[1].replace(/,/g, ""));
   if (!(monto > 0)) return null;
-  var banco = /interbank/i.test(t) ? "Interbank" : /bbva/i.test(t) ? "BBVA" : /scotiabank/i.test(t) ? "Scotiabank" : /bcp|viabcp/i.test(t) ? "BCP" : "Banco";
-  var f = t.match(/(?:Fecha(?: y hora)?(?: de operaci[óo]n)?)\s*:?\s*([0-9]{1,2}[\/\-][0-9]{1,2}[\/\-][0-9]{2,4}[^\n]{0,20})/i);
+  // Banco de ORIGEN (el del cliente): se quita la línea "Banco destino", que es el banco del negocio.
+  var origen = t.replace(/Banco (?:de )?destino[^\n]*/gi, "");
+  var banco = /bcp|viabcp/i.test(origen) ? "BCP" : /interbank/i.test(origen) ? "Interbank" : /bbva/i.test(origen) ? "BBVA" : /scotiabank/i.test(origen) ? "Scotiabank" : "Banco";
+  // "14/12/2026 10:30" o "14 de Diciembre de 2026 - 02:54 PM"
+  var f = t.match(/Fecha(?: y hora)?(?: de (?:la )?operaci[óo]n)?\s*:?\s*([0-9]{1,2}(?:[\/\-][0-9]{1,2}[\/\-][0-9]{2,4}| de [A-Za-zÁÉÍÓÚáéíóú]+ de [0-9]{4})[^\n]{0,20})/i);
   return { monto: monto.toFixed(2), operacion: op[1], banco: banco, fecha: f ? f[1].trim() : "" };
 }
 
