@@ -190,32 +190,43 @@ export default async function PrestamosPage({
                       {f.cliente}
                       <small>{f.documento}</small>
                     </td>
+                    {f.judicial ? (
+                      // Vía judicial: sus cuotas no se muestran ni se cobran desde aquí.
+                      <td colSpan={5}>
+                        <small style={{ marginTop: 0 }}>En vía judicial: las cuotas no se muestran ni se cobran.</small>
+                      </td>
+                    ) : (
+                      <>
+                        <td>
+                          {f.numero}/{f.plazo}
+                          <small>{f.cuotasPagadas} pagadas</small>
+                        </td>
+                        <td>{fechaCorta(f.vencimiento)}</td>
+                        <td className="num">{soles(f.total)}</td>
+                        <td className="num">{f.deuda.mora > 0 ? soles(f.deuda.mora) : "—"}</td>
+                        <td className="num">{f.pagada ? "—" : soles(f.deuda.deuda)}</td>
+                      </>
+                    )}
                     <td>
-                      {f.numero}/{f.plazo}
-                      <small>{f.cuotasPagadas} pagadas</small>
-                    </td>
-                    <td>{fechaCorta(f.vencimiento)}</td>
-                    <td className="num">{soles(f.total)}</td>
-                    <td className="num">{f.deuda.mora > 0 ? soles(f.deuda.mora) : "—"}</td>
-                    <td className="num">
-                      {f.pagada ? "—" : soles(f.deuda.deuda)}
-                    </td>
-                    <td>
-                      <strong>{etiquetaEstado(f.color, f.estadoPrestamo)}</strong>
-                      {f.pagada && f.pagadaEn && <small>Cuota {f.numero} pagada el {fechaCorta(f.pagadaEn)}</small>}
-                      {f.proxNumero !== null && (
-                        <small>
-                          Próxima: cuota {f.proxNumero}, vence {fechaCorta(f.proxVence ?? "")}
-                        </small>
-                      )}
-                      {f.deuda.moraDetenida && !f.pagada && (
-                        <small>Mora detenida hasta el {fechaCorta(finDeMes(res.hoy))}</small>
-                      )}
-                      {f.color === "rojo" && (
-                        <small>
-                          {f.deuda.diasAtraso} días de atraso
-                          {f.cuotasVencidas > 1 && ` · ${f.cuotasVencidas} cuotas vencidas`}
-                        </small>
+                      <strong>{f.judicial ? "Judicial" : etiquetaEstado(f.color, f.estadoPrestamo)}</strong>
+                      {!f.judicial && (
+                        <>
+                          {f.pagada && f.pagadaEn && <small>Cuota {f.numero} pagada el {fechaCorta(f.pagadaEn)}</small>}
+                          {f.proxNumero !== null && (
+                            <small>
+                              Próxima: cuota {f.proxNumero}, vence {fechaCorta(f.proxVence ?? "")}
+                            </small>
+                          )}
+                          {f.deuda.moraDetenida && !f.pagada && (
+                            <small>Mora detenida hasta el {fechaCorta(finDeMes(res.hoy))}</small>
+                          )}
+                          {f.color === "rojo" && (
+                            <small>
+                              {f.deuda.diasAtraso} días de atraso
+                              {f.cuotasVencidas > 1 && ` · ${f.cuotasVencidas} cuotas vencidas`}
+                            </small>
+                          )}
+                        </>
                       )}
                     </td>
                     <td style={{ whiteSpace: "nowrap" }}>

@@ -9,6 +9,7 @@ import {
   TASA_MENSUAL,
   normalizarSolicitud,
   parseMonto,
+  parsePlazo,
   validarSolicitud,
   type SolicitudInput,
 } from "@/lib/reglas";
@@ -44,7 +45,7 @@ export async function crearSolicitud(
   if (Object.keys(errores).length > 0) return { ok: false, errores };
 
   const monto = parseMonto(datos.monto)!;
-  const plazo = Number(datos.plazo); 
+  const plazo = parsePlazo(datos.plazo)!;
 
   let salida: Salida;
   try {

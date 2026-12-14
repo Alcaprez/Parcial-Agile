@@ -48,6 +48,8 @@ export type FilaPrestamo = {
   proxNumero: number | null;
   proxVence: string | null;
   puedePagar: boolean;
+  /** En vía judicial: sus cuotas no se muestran ni se cobran; solo se puede abrir ("Ver"). */
+  judicial: boolean;
 };
 
 export type ResultadoLista = {
@@ -170,7 +172,15 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
       )`);
       break;
     case "pagados":
-      where.push("s.judicial_en IS NULL AND pr.pagado");
+      // Pagados: el pago cuenta por mes. Entran los que ya pagaron su cuota de este mes y no deben
+      // nada vencido ni de este mes (la siguiente vence el mes que viene), y los que pagaron toda
+      // su deuda. No judiciales.
+      where.push("s.judicial_en IS NULL");
+      where.push(`(
+        pr.pagado
+        OR (pm.id IS NOT NULL AND pe.id IS NOT NULL
+            AND pe.vencimiento::date >= (date_trunc('month', h.hoy) + interval '1 month')::date)
+      )`);
       break;
     case "judiciales":
       where.push("s.judicial_en IS NOT NULL");
@@ -250,9 +260,13 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
 
   // En "Vigentes y morosos" solo se muestran cuotas por cobrar: siempre la pendiente más antigua.
   const soloPendientes = c.estado === "inicial";
+  // En "Pagados" se muestra la cuota pagada: la del mes o, si canceló todo, la última.
+  const soloPagadas = c.estado === "pagados";
   const conteo = { rojo: 0, amarillo: 0, verde: 0, negro: 0 };
   const todas: FilaPrestamo[] = visibles.flatMap((r) => {
-    let color = colorPrestamo(r.pe?.vencimiento ?? null, soloPendientes ? false : r.pm !== null, hoy);
+    let color: ColorCuota = soloPagadas
+      ? "negro"
+      : colorPrestamo(r.pe?.vencimiento ?? null, soloPendientes ? false : r.pm !== null, hoy);
     // Cuota que se muestra: la que da el color. En negro es la cuota pagada (la del mes, o la
     // última si el préstamo está cancelado); en los demás casos, la pendiente más antigua.
     const mostrada = soloPendientes ? r.pe : color === "negro" ? (r.pm ?? r.pu ?? r.pe) : r.pe;
@@ -264,6 +278,8 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
     // Una cuota ya cubierta por sus abonos (aún sin marcar como pagada) tampoco sale aquí.
     if (soloPendientes && esPagada) return [];
     if (esPagada) color = "negro";
+    // Judicial: sin color ni contador (sus cuotas no se muestran).
+    if (r.judicial) color = "ninguno";
     const mostrandoPagada = r.pe !== null && cuota.id !== r.pe.id;
     if (color !== "ninguno") conteo[color]++;
     const fila: FilaPrestamo = {
@@ -291,7 +307,8 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
       proxCuotaId: mostrandoPagada ? r.pe!.id : null,
       proxNumero: mostrandoPagada ? r.pe!.numero : null,
       proxVence: mostrandoPagada ? r.pe!.vencimiento : null,
-      puedePagar: r.pe !== null && puedeCobrar(user, r.agencia_id),
+      puedePagar: !r.judicial && r.pe !== null && puedeCobrar(user, r.agencia_id),
+      judicial: r.judicial,
     };
     return [fila];
   });

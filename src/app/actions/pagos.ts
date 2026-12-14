@@ -6,7 +6,13 @@ import { after } from "next/server";
 import QRCode from "qrcode";
 import { query, withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
-import { CancelacionFallida, cancelarPrestamoTx, registrarPagoTx } from "@/lib/pagos";
+import {
+  CancelacionFallida,
+  cancelarPrestamoTx,
+  cuotaEnJudicialTx,
+  MENSAJE_JUDICIAL,
+  registrarPagoTx,
+} from "@/lib/pagos";
 import { notificarPago } from "@/lib/correo";
 import {
   errorEfectivoRecibido,
@@ -58,20 +64,23 @@ export async function registrarPago(
 
   let destino: string;
   try {
-    const r = await withTransaction((q) =>
-      registrarPagoTx(
-        q,
-        { id: user.id, rol: user.rol, agenciaId: user.agenciaId },
-        Number(cuotaId),
-        {
-          monto: String(entrada?.monto ?? ""),
-          medio: String(entrada?.medio ?? ""),
-          referencia: String(entrada?.referencia ?? ""),
-        },
-        clave,
-        efectivoRecibido,
-      ),
-    );
+    const r = await withTransaction(async (q) =>
+      // Un préstamo en vía judicial no se cobra desde el sistema.
+      (await cuotaEnJudicialTx(q, Number(cuotaId)))
+        ? { ok: false as const, mensaje: MENSAJE_JUDICIAL }
+        : registrarPagoTx(
+            q,
+            { id: user.id, rol: user.rol, agenciaId: user.agenciaId },
+            Number(cuotaId),
+            {
+              monto: String(entrada?.monto ?? ""),
+              medio: String(entrada?.medio ?? ""),
+              referencia: String(entrada?.referencia ?? ""),
+            },
+            clave,
+            efectivoRecibido,
+          ),
+        );
     if (!r.ok) return r;
     destino = `/prestamos/${r.solicitudId}/comprobante/${r.pagoId}`;
     // Ya confirmado el pago, el correo sale después de responder: el cajero no espera al servidor de
@@ -141,13 +150,14 @@ export async function crearIntencionPago(datos: {
     solicitud_id: number;
     agencia_id: number;
     sol_estado: string;
+    judicial: boolean;
     numero: number;
     codigo: string;
     correo: string;
   }>(
     `SELECT cu.id, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
             cu.estado, cu.solicitud_id, s.agencia_id, s.estado AS sol_estado,
-            cu.numero, s.codigo, s.correo
+            s.judicial_en IS NOT NULL AS judicial, cu.numero, s.codigo, s.correo
      FROM cuotas cu
      JOIN solicitudes s ON s.id = cu.solicitud_id
      WHERE cu.id = $1`,
@@ -161,6 +171,7 @@ export async function crearIntencionPago(datos: {
   if (!puedeCobrar(usuario, cu.agencia_id)) {
     return { ok: false as const, mensaje: "Solo puedes cobrar préstamos de tu sucursal." };
   }
+  if (cu.judicial) return { ok: false as const, mensaje: MENSAJE_JUDICIAL };
   if (cu.estado === "Pagada") {
     return { ok: false as const, mensaje: "Esta cuota ya está pagada." };
   }

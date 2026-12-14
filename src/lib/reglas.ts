@@ -1,36 +1,38 @@
 import type { Errores } from "./validators";
-import { soles } from "./formato";
+import { soles } from "./formato.ts";
 
 export const LIMITE_CLIENTE = 10000;
 
 /** Tasa de interés mensual. AJUSTAR con el negocio (0.03 = 3% mensual). */
 export const TASA_MENSUAL = 0.03;
 
-/** Plazos estándar que el negocio ofrece (meses). */
-export const PLAZOS_ESTANDAR = [3, 6, 9, 12, 18, 24, 36, 48, 60];
+/** Plazo en meses que el cliente elige y el agente registra: cualquier número entero en este rango. */
+export const PLAZO_MINIMO = 1;
+export const PLAZO_MAXIMO = 50;
 
-/** Plazo máximo absoluto. Coincide con el CHECK de la tabla solicitudes. */
-export const PLAZO_MAXIMO = 60;
+/**
+ * Capital mínimo por mes (S/ 1): el monto debe ser al menos el plazo en soles. Así ninguna cuota
+ * del cronograma sale en S/ 0.00 ni casi sin amortizar (p. ej. S/ 1 a 50 meses).
+ */
+export const CAPITAL_MINIMO_MES = 1;
 
-export const PLAZO_MAXIMO_POR_MONTO = [
-  { hasta: 500, maximo: 6 },
-  { hasta: 1000, maximo: 12 },
-  { hasta: 2000, maximo: 18 },
-  { hasta: 4000, maximo: 24 },
-  { hasta: 6000, maximo: 36 },
-  { hasta: 8000, maximo: 48 },
-  { hasta: 10000, maximo: PLAZO_MAXIMO },
-];
-
-export function plazoMaximoPorMonto(monto: number): number | null {
-  if (!Number.isFinite(monto) || monto <= 0) return null;
-  return PLAZO_MAXIMO_POR_MONTO.find((t) => monto <= t.hasta)?.maximo ?? null;
+/** Plazo escrito por el agente → número de meses, o null si no es un entero de 1 a 50. */
+export function parsePlazo(s: string): number | null {
+  const t = s.trim();
+  if (!/^\d{1,2}$/.test(t)) return null;
+  const n = Number(t);
+  return n >= PLAZO_MINIMO && n <= PLAZO_MAXIMO ? n : null;
 }
 
-/** Plazos que se ofrecen para un monto: los estándar hasta el máximo permitido. */
-export function plazosPorMonto(monto: number): number[] {
-  const max = plazoMaximoPorMonto(monto);
-  return max === null ? [] : PLAZOS_ESTANDAR.filter((p) => p <= max);
+/** Ajusta un plazo al rango permitido (para los botones − / +). */
+export function acotarPlazo(n: number): number {
+  if (!Number.isFinite(n)) return PLAZO_MINIMO;
+  return Math.min(PLAZO_MAXIMO, Math.max(PLAZO_MINIMO, Math.trunc(n)));
+}
+
+/** Monto mínimo para un plazo: S/ 1 de capital por mes. */
+export function montoMinimoParaPlazo(plazo: number): number {
+  return plazo * CAPITAL_MINIMO_MES;
 }
 
 export type SolicitudInput = {
@@ -77,11 +79,13 @@ export function validarSolicitud(raw: SolicitudInput, disponible?: number): Erro
   else if (disponible !== undefined && monto > disponible)
     e.monto = `El monto supera el límite disponible del cliente (${soles(disponible)}).`;
 
-  if (!e.monto && monto !== null) {
-    if (!i.plazo) e.plazo = "Seleccione un plazo.";
-    else if (!plazosPorMonto(monto).includes(Number(i.plazo)))
-      e.plazo = "El plazo seleccionado no está permitido para este monto.";
-  }
+  const plazo = parsePlazo(i.plazo);
+  if (!i.plazo) e.plazo = "Indique en cuántos meses pagará el cliente.";
+  else if (!/^\d+$/.test(i.plazo)) e.plazo = "El plazo debe ser un número entero de meses.";
+  else if (plazo === null)
+    e.plazo = `El plazo debe estar entre ${PLAZO_MINIMO} y ${PLAZO_MAXIMO} meses.`;
+  else if (!e.monto && monto !== null && monto < montoMinimoParaPlazo(plazo))
+    e.plazo = `Para ${plazo} meses el monto mínimo es ${soles(montoMinimoParaPlazo(plazo))} (al menos S/ 1 de capital por mes).`;
 
   if (!i.finalidad) e.finalidad = "La finalidad del préstamo es obligatoria.";
   else if (i.finalidad.length < 5 || i.finalidad.length > 200)

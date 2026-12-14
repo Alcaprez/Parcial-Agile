@@ -4,9 +4,13 @@ import { useMemo, useState, useTransition } from "react";
 import { crearSolicitud } from "@/app/actions/crearSolicitud";
 import { generarCronograma } from "@/lib/cronograma";
 import {
+  PLAZO_MAXIMO,
+  PLAZO_MINIMO,
   TASA_MENSUAL,
+  acotarPlazo,
+  montoMinimoParaPlazo,
   parseMonto,
-  plazosPorMonto,
+  parsePlazo,
   solicitudVacia,
   validarSolicitud,
   type SolicitudInput,
@@ -33,30 +37,28 @@ export default function SolicitudForm({
   const [pending, start] = useTransition();
 
   const monto = parseMonto(v.monto);
-  const opciones = monto && monto <= disponible ? plazosPorMonto(monto) : [];
-  const plazo = Number(v.plazo);
+  const plazo = parsePlazo(v.plazo);
+  // Simula solo con datos válidos: monto dentro del disponible y plazo de 1 a 50 con S/ 1 de capital por mes.
+  const simulable =
+    monto !== null && monto <= disponible && plazo !== null && monto >= montoMinimoParaPlazo(plazo);
 
   const cronograma = useMemo(
-    () =>
-      monto && opciones.includes(plazo)
-        ? generarCronograma(monto, plazo, TASA_MENSUAL, hoyISO())
-        : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [monto, plazo, v.plazo],
+    () => (simulable ? generarCronograma(monto, plazo, TASA_MENSUAL, hoyISO()) : null),
+    [simulable, monto, plazo],
   );
 
   function cambiar(name: keyof SolicitudInput, valor: string) {
-    const limpio = name === "monto" ? valor.replace(/[^\d.,]/g, "") : valor;
-    setV((p) => {
-      const sig = { ...p, [name]: limpio };
-      if (name === "monto") {
-        const m = parseMonto(limpio);
-        if (!m || !plazosPorMonto(m).includes(Number(p.plazo))) sig.plazo = "";
-      }
-      return sig;
-    });
+    const limpio =
+      name === "monto" ? valor.replace(/[^\d.,]/g, "") : name === "plazo" ? valor.replace(/\D/g, "").slice(0, 2) : valor;
+    setV((p) => ({ ...p, [name]: limpio }));
     if (errores[name]) setErrores((p) => ({ ...p, [name]: "" }));
     setMensaje(null);
+  }
+
+  /** Botones − / +: suman o restan un mes sin salir de 1 a 50. */
+  function pasoPlazo(delta: number) {
+    const actual = parsePlazo(v.plazo);
+    cambiar("plazo", String(actual === null ? (delta > 0 ? PLAZO_MINIMO : PLAZO_MAXIMO) : acotarPlazo(actual + delta)));
   }
 
   function alEnviar(e: React.FormEvent) {
@@ -108,28 +110,53 @@ export default function SolicitudForm({
           </div>
 
           <div className="campo">
-            <label htmlFor="plazo">Plazo *</label>
-            <select
-              id="plazo"
-              value={v.plazo}
-              onChange={(e) => cambiar("plazo", e.target.value)}
-              disabled={opciones.length === 0}
-              className={errores.plazo ? "invalido" : ""}
-              aria-invalid={Boolean(errores.plazo)}
-            >
-              <option value="">
-                {opciones.length === 0 ? "Ingrese primero el monto" : "Seleccione…"}
-              </option>
-              {opciones.map((p) => (
-                <option key={p} value={p}>
-                  {p} meses
-                </option>
-              ))}
-            </select>
+            <label htmlFor="plazo">Plazo en meses *</label>
+            <div className="stepper-plazo">
+              <button
+                type="button"
+                className="btn sec"
+                onClick={() => pasoPlazo(-1)}
+                disabled={plazo === PLAZO_MINIMO}
+                aria-label="Un mes menos"
+              >
+                −
+              </button>
+              <input
+                id="plazo"
+                inputMode="numeric"
+                maxLength={2}
+                value={v.plazo}
+                placeholder="1 a 50"
+                onChange={(e) => cambiar("plazo", e.target.value)}
+                onBlur={() => {
+                  // Un número fuera del rango se corrige al límite más cercano al salir del campo.
+                  const n = Number(v.plazo);
+                  if (v.plazo && Number.isInteger(n) && parsePlazo(v.plazo) === null) cambiar("plazo", String(acotarPlazo(n)));
+                }}
+                className={errores.plazo ? "invalido" : ""}
+                aria-invalid={Boolean(errores.plazo)}
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="btn sec"
+                onClick={() => pasoPlazo(1)}
+                disabled={plazo === PLAZO_MAXIMO}
+                aria-label="Un mes más"
+              >
+                +
+              </button>
+            </div>
             {errores.plazo ? (
               <span className="error">{errores.plazo}</span>
+            ) : monto !== null && plazo !== null && monto < montoMinimoParaPlazo(plazo) ? (
+              <span className="error">
+                Para {plazo} meses el monto mínimo es {soles(montoMinimoParaPlazo(plazo))}.
+              </span>
             ) : (
-              <span className="ayuda">Las opciones dependen del monto</span>
+              <span className="ayuda">
+                El cliente elige: de {PLAZO_MINIMO} a {PLAZO_MAXIMO} meses
+              </span>
             )}
           </div>
 

@@ -44,7 +44,9 @@ export default async function PrestamoDetalleHtml({
   }
   if (!p) notFound();
 
-  const cobra = puedeCobrar(user, p.agenciaId);
+  // En vía judicial las cuotas no se muestran ni se cobran: solo se ven los datos y los pagos ya hechos.
+  const esJudicial = p.judicialEn !== null;
+  const cobra = !esJudicial && puedeCobrar(user, p.agenciaId);
   const siguienteCuota = p.cuotas.find((c) => !c.pagada);
   const aPagar =
     cobra && siguienteCuota && String(siguienteCuota.cuotaId) === sp.pagar ? siguienteCuota : undefined;
@@ -73,12 +75,18 @@ export default async function PrestamoDetalleHtml({
       </h1>
       <p className="sub">
         Sucursal {p.agencia} · hoy es {fechaCorta(p.hoy)}
-        {!cobra && " · solo lectura (no es de su sucursal o su rol no cobra)"}
+        {!cobra && !esJudicial && " · solo lectura (no es de su sucursal o su rol no cobra)"}
       </p>
 
       {sp.judicial === "1" && (
         <div className="aviso ok" role="status">
           El préstamo pasó a vía judicial.
+        </div>
+      )}
+      {esJudicial && p.judicialEn && (
+        <div className="aviso warn" role="status">
+          Préstamo en vía judicial desde el {fechaLima(p.judicialEn)}. Sus cuotas no se muestran ni se cobran
+          desde el sistema.
         </div>
       )}
 
@@ -140,73 +148,77 @@ export default async function PrestamoDetalleHtml({
         />
       )}
 
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          flexWrap: "wrap",
-          margin: "24px 0 8px",
-        }}
-      >
-        <h2 style={{ fontSize: 18, margin: 0 }}>Cronograma y estado de cuotas</h2>
-        {puedePagarTodo && (
-          <PagarTodoBtn
-            {...datosPagarTodo}
-            etiqueta={pendientes.length > 1 ? "Pagar varias cuotas o todo el préstamo" : "Pagar el préstamo"}
-          />
-        )}
-      </div>
-      <div className="tabla-wrap">
-        <table className="tabla">
-          <thead>
-            <tr>
-              <th>N.º</th>
-              <th>Vence</th>
-              <th className="num">Capital</th>
-              <th className="num">Interés</th>
-              <th className="num">Cuota</th>
-              <th className="num">Pagado</th>
-              <th className="num">Mora</th>
-              <th className="num">Total a pagar</th>
-              <th>Estado</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {p.cuotas.map((c) => (
-              <tr key={c.cuotaId} className={claseFila(c.color)} data-color={c.color}>
-                <td>{c.numero}</td>
-                <td>{fechaCorta(c.vencimiento)}</td>
-                <td className="num">{soles(c.capital)}</td>
-                <td className="num">{soles(c.interes)}</td>
-                <td className="num">
-                  <strong>{soles(c.total)}</strong>
-                </td>
-                <td className="num">{c.deuda.pagado > 0 ? soles(c.deuda.pagado) : "—"}</td>
-                <td className="num">{c.pagada ? "—" : c.deuda.mora > 0 ? soles(c.deuda.mora) : "—"}</td>
-                <td className="num">{c.pagada ? "—" : soles(c.deuda.deuda)}</td>
-                <td>
-                  <strong>{ETIQUETA_COLOR[c.color]}</strong>
-                  {c.color === "rojo" && <small>{c.deuda.diasAtraso} días de atraso</small>}
-                  {c.deuda.moraDetenida && !c.pagada && <small>Mora detenida hasta el {fechaCorta(finDeMes(p.hoy))}; se reanuda el {fechaCorta(inicioMesSiguiente(p.hoy))}</small>}
-                  {c.pagada && c.pagadaEn && <small>el {fechaCorta(c.pagadaEn)}</small>}
-                </td>
-                <td>
-                  {cobra && !c.pagada && (
-                    c.cuotaId === siguienteCuota?.cuotaId ? (
-                      <Link href={`/prestamos/${p.id}?pagar=${c.cuotaId}#pago`}>Pagar</Link>
-                    ) : (
-                      <small>Primero cuota {siguienteCuota?.numero}</small>
-                    )
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {!esJudicial && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+              margin: "24px 0 8px",
+            }}
+          >
+            <h2 style={{ fontSize: 18, margin: 0 }}>Cronograma y estado de cuotas</h2>
+            {puedePagarTodo && (
+              <PagarTodoBtn
+                {...datosPagarTodo}
+                etiqueta={pendientes.length > 1 ? "Pagar varias cuotas o todo el préstamo" : "Pagar el préstamo"}
+              />
+            )}
+          </div>
+          <div className="tabla-wrap">
+            <table className="tabla">
+              <thead>
+                <tr>
+                  <th>N.º</th>
+                  <th>Vence</th>
+                  <th className="num">Capital</th>
+                  <th className="num">Interés</th>
+                  <th className="num">Cuota</th>
+                  <th className="num">Pagado</th>
+                  <th className="num">Mora</th>
+                  <th className="num">Total a pagar</th>
+                  <th>Estado</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {p.cuotas.map((c) => (
+                  <tr key={c.cuotaId} className={claseFila(c.color)} data-color={c.color}>
+                    <td>{c.numero}</td>
+                    <td>{fechaCorta(c.vencimiento)}</td>
+                    <td className="num">{soles(c.capital)}</td>
+                    <td className="num">{soles(c.interes)}</td>
+                    <td className="num">
+                      <strong>{soles(c.total)}</strong>
+                    </td>
+                    <td className="num">{c.deuda.pagado > 0 ? soles(c.deuda.pagado) : "—"}</td>
+                    <td className="num">{c.pagada ? "—" : c.deuda.mora > 0 ? soles(c.deuda.mora) : "—"}</td>
+                    <td className="num">{c.pagada ? "—" : soles(c.deuda.deuda)}</td>
+                    <td>
+                      <strong>{ETIQUETA_COLOR[c.color]}</strong>
+                      {c.color === "rojo" && <small>{c.deuda.diasAtraso} días de atraso</small>}
+                      {c.deuda.moraDetenida && !c.pagada && <small>Mora detenida hasta el {fechaCorta(finDeMes(p.hoy))}; se reanuda el {fechaCorta(inicioMesSiguiente(p.hoy))}</small>}
+                      {c.pagada && c.pagadaEn && <small>el {fechaCorta(c.pagadaEn)}</small>}
+                    </td>
+                    <td>
+                      {cobra && !c.pagada && (
+                        c.cuotaId === siguienteCuota?.cuotaId ? (
+                          <Link href={`/prestamos/${p.id}?pagar=${c.cuotaId}#pago`}>Pagar</Link>
+                        ) : (
+                          <small>Primero cuota {siguienteCuota?.numero}</small>
+                        )
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
 
       <h2 style={{ fontSize: 18, margin: "24px 0 8px" }}>Pagos registrados</h2>
       {p.pagos.length === 0 ? (
