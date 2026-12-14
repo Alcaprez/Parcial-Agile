@@ -27,6 +27,25 @@ const soles2 = (c: number) => (c / 100).toFixed(2);
  * - Aplica el pago primero a la mora y luego al saldo de la cuota.
  * - `clave` evita duplicar el cobro si se envía dos veces el mismo formulario.
  */
+/** Un préstamo en vía judicial no se cobra desde el sistema (ni cuota, ni varias, ni cobro digital nuevo). */
+export const MENSAJE_JUDICIAL = "Este préstamo está en vía judicial: sus cuotas no se cobran desde el sistema.";
+
+/**
+ * true si la cuota es de un préstamo en vía judicial. Bloquea el préstamo (FOR UPDATE) para que no
+ * pase a vía judicial a mitad del cobro. Se usa en los cobros que inicia el agente; los pagos que
+ * ya estaban en camino (Yape o transferencia de un cobro creado antes) se siguen registrando.
+ */
+export async function cuotaEnJudicialTx(q: Q, cuotaId: number): Promise<boolean> {
+  const r = await q<{ judicial: boolean }>(
+    `SELECT s.judicial_en IS NOT NULL AS judicial
+       FROM cuotas cu JOIN solicitudes s ON s.id = cu.solicitud_id
+      WHERE cu.id = $1
+      FOR UPDATE OF s`,
+    [cuotaId],
+  );
+  return r[0]?.judicial ?? false;
+}
+
 export async function registrarPagoTx(
   q: Q,
   user: UsuarioLista & { id: number },
@@ -286,11 +305,12 @@ export async function cancelarPrestamoTx(
   );
   if (previos.length > 0) return { ok: true, solicitudId, pagoIds: previos.map((p) => p.id), repetido: true };
 
-  const sol = await q<{ id: number; agencia_id: number; estado: string }>(
-    "SELECT id, agencia_id, estado FROM solicitudes WHERE id = $1 FOR UPDATE",
+  const sol = await q<{ id: number; agencia_id: number; estado: string; judicial: boolean }>(
+    "SELECT id, agencia_id, estado, judicial_en IS NOT NULL AS judicial FROM solicitudes WHERE id = $1 FOR UPDATE",
     [solicitudId],
   );
   if (!sol[0] || sol[0].estado !== "Aprobada") return { ok: false, mensaje: "El préstamo no existe o no está aprobado." };
+  if (sol[0].judicial) return { ok: false, mensaje: MENSAJE_JUDICIAL };
   if (!puedeCobrar(user, sol[0].agencia_id)) {
     return { ok: false, mensaje: "Solo puede registrar pagos de préstamos de su sucursal." };
   }
