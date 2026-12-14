@@ -182,6 +182,10 @@ CREATE TABLE IF NOT EXISTS pagos (
 );
 -- Efectivo: lo que entregó el cliente en ventanilla (opcional); el vuelto es la diferencia con monto.
 ALTER TABLE pagos ADD COLUMN IF NOT EXISTS efectivo_recibido NUMERIC(12,2);
+-- Último envío del comprobante por correo (a qué dirección y cuándo).
+ALTER TABLE pagos
+  ADD COLUMN IF NOT EXISTS correo_enviado_a  TEXT,
+  ADD COLUMN IF NOT EXISTS correo_enviado_en TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_pagos_cuota ON pagos (cuota_id);
 CREATE INDEX IF NOT EXISTS idx_pagos_solicitud ON pagos (solicitud_id);
 CREATE INDEX IF NOT EXISTS idx_cuotas_venc ON cuotas (vencimiento) WHERE estado <> 'Pagada';
