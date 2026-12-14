@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { crearIntencionPago, registrarPago } from "@/app/actions/pagos";
 import { simularPago } from "@/lib/mora";
+import PagarTodoBtn, { type PagarTodoDatos } from "./PagarTodoBtn";
 import { fechaCorta } from "@/lib/etiquetasCobranza";
 import {
   MEDIOS_PAGO,
@@ -39,6 +40,7 @@ export default function PagoForm({
   diasAtraso,
   hoy,
   apruebaTransferencia,
+  pagarTodo,
 }: {
   cuotaId: number;
   numero: number;
@@ -50,6 +52,8 @@ export default function PagoForm({
   hoy: string;
   /** Solo el administrador puede aprobar a mano una transferencia (respaldo si no llega el aviso). */
   apruebaTransferencia: boolean;
+  /** Si quedan varias cuotas: opción de cancelar todo el préstamo de una vez (efectivo). */
+  pagarTodo?: PagarTodoDatos | null;
 }) {
   const router = useRouter();
   const [monto, setMonto] = useState(deuda.toFixed(2));
@@ -370,8 +374,9 @@ export default function PagoForm({
               setErrores((p) => ({ ...p, monto: undefined }));
             }}
           >
-            Pagar todo ({soles(deuda)})
+            Toda la cuota ({soles(deuda)})
           </button>
+          {pagarTodo && <PagarTodoBtn {...pagarTodo} />}
         </div>
       </div>
 

@@ -52,6 +52,11 @@ export default async function PrestamoDetalleHtml({
   // Cancelar todo: hay al menos una cuota pendiente y no está abierto el cobro de una cuota.
   const pendientes = p.cuotas.filter((c) => !c.pagada);
   const puedePagarTodo = cobra && pendientes.length > 0 && !aPagar && p.totalDeuda > 0;
+  const datosPagarTodo = {
+    solicitudId: p.id,
+    total: p.totalDeuda,
+    cuotas: pendientes.map((c) => ({ numero: c.numero, mora: c.deuda.mora, saldo: c.deuda.saldo, deuda: c.deuda.deuda })),
+  };
   const puedeJudicial = user.rol === "administrador" && user.agenciaId === p.agenciaId && hayMora && !p.judicialEn;
 
   return (
@@ -107,16 +112,7 @@ export default async function PrestamoDetalleHtml({
         {(puedePagarTodo || puedeJudicial) && (
           <div className="acciones">
             {puedePagarTodo && (
-              <PagarTodoBtn
-                solicitudId={p.id}
-                total={p.totalDeuda}
-                cuotas={pendientes.map((c) => ({
-                  numero: c.numero,
-                  mora: c.deuda.mora,
-                  saldo: c.deuda.saldo,
-                  deuda: c.deuda.deuda,
-                }))}
-              />
+              <PagarTodoBtn {...datosPagarTodo} />
             )}
             {puedeJudicial && <JudicialBtn solicitudId={p.id} codigo={p.codigo} />}
           </div>
@@ -135,6 +131,8 @@ export default async function PrestamoDetalleHtml({
           diasAtraso={aPagar.deuda.diasAtraso}
           hoy={p.hoy}
           apruebaTransferencia={user.rol === "administrador"}
+          // Con una sola cuota pendiente, "toda la cuota" ya es todo el préstamo.
+          pagarTodo={pendientes.length > 1 ? datosPagarTodo : null}
         />
       )}
 
