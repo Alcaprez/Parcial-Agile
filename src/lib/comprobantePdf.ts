@@ -1,17 +1,50 @@
-// PDF del comprobante de pago que se adjunta al correo: mismo contenido y orden que la página web
-// del comprobante. JS puro (pdf-lib): funciona en Vercel y en `npm test`.
+// PDF del recibo de pago (formato boleta) que se adjunta al correo: mismo contenido y orden que la
+// página web del recibo, armado con el mismo modelo (reciboBoleta / filasPago).
+// JS puro (pdf-lib): funciona en Vercel y en `npm test`.
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 import type { DatosComprobante } from "./comprobantePago";
-import { IGV_ETIQUETA } from "./igv.ts";
-
-const NOMBRE_MEDIO = { efectivo: "Efectivo", yape: "Yape", transferencia: "Transferencia" } as const;
+import {
+  EMISOR,
+  filasPago,
+  NOTA_LEGAL,
+  reciboBoleta,
+  type DatosComprobante as DatosVista,
+} from "./comprobanteVista.ts";
+import { qrMatriz } from "./qr.ts";
 
 // La fuente estándar del PDF solo codifica Latin-1: cualquier otro carácter se reemplaza.
 const limpiar = (s: string) => s.replace(/[^\x20-\x7E -ÿ]/g, "?");
-const soles = (n: number) => new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" }).format(n);
-const fechaCorta = (v: string) => v.split("-").reverse().join("/");
-const fechaLima = (d: Date) =>
-  d.toLocaleString("es-PE", { timeZone: "America/Lima", dateStyle: "short", timeStyle: "short" });
+
+/** Los datos del correo con los nombres del modelo de la página. */
+function aVista(d: DatosComprobante): DatosVista {
+  return {
+    comprobante: d.comprobante,
+    pagadoEn: d.pagadoEn,
+    agencia: d.agencia,
+    cliente: d.cliente,
+    tipoDoc: d.tipoDoc,
+    documento: d.documento,
+    prestamo: d.solicitud,
+    cuota: d.numeroCuota,
+    plazoMeses: d.plazoMeses,
+    vencimiento: d.vencimiento,
+    moraAplicada: d.moraCobrada,
+    cuotaAplicada: d.abonoCuota,
+    monto: d.monto,
+    igv: d.igv ?? 0,
+    medio: d.medio,
+    referencia: d.referencia,
+    efectivoRecibido: d.efectivoRecibido,
+    yapeRecibido: d.yapeRecibido ?? null,
+    exceso: d.exceso ?? 0,
+    excesoDevueltoEn: d.excesoDevueltoEn ?? null,
+    excesoDevueltoComo: d.excesoDevueltoComo ?? "",
+    saldoDespues: d.saldoDespues,
+    cuotaCancelada: d.cuotaCancelada,
+    mora: d.mora,
+    cajero: d.cajero,
+  };
+}
 
 function envolver(texto: string, fuente: PDFFont, tam: number, ancho: number): string[] {
   const lineas: string[] = [];
@@ -57,83 +90,129 @@ export async function armarPdfPago(d: DatosComprobante): Promise<Uint8Array> {
   };
 
   // Encabezado
-  let y = height - 70;
-  texto("ALGARROBO", margen, y, 22, negrita);
-  texto(`Comprobante de pago de cuota · Sucursal ${d.agencia}`, margen, y - 18, 10, normal, gris);
-  aDerecha(d.comprobante, y, 22, negrita, marino);
-  aDerecha(fechaLima(d.pagadoEn), y - 18, 10);
-  y -= 34;
-  pagina.drawLine({ start: { x: margen, y }, end: { x: derechaX, y }, thickness: 2, color: marino });
-  y -= 34;
+  const v = aVista(d);
+  const r = reciboBoleta(v);
+  const blanco = rgb(1, 1, 1);
+  const centrado = (s: string, cx: number, y: number, tam: number, fuente = normal, color = negro) => {
+    const t = limpiar(s);
+    pagina.drawText(t, { x: cx - fuente.widthOfTextAtSize(t, tam) / 2, y, size: tam, font: fuente, color });
+  };
+  const linea = (yy: number, grosor = 0.7, color = lineaSuave, punteada = false, desde = margen) =>
+    pagina.drawLine({
+      start: { x: desde, y: yy },
+      end: { x: derechaX, y: yy },
+      thickness: grosor,
+      color,
+      ...(punteada ? { dashArray: [3, 3] } : {}),
+    });
 
-  // Datos del cliente y la cuota (dos columnas)
+  // Encabezado: emisor a la izquierda, recuadro con el tipo y número a la derecha
+  let y = height - 64;
+  texto(EMISOR.nombre, margen, y, 22, negrita, marino);
+  texto(EMISOR.giro, margen, y - 16, 10, normal, gris);
+  texto(r.sucursal, margen, y - 29, 10, normal, gris);
+  const cajaAncho = 190;
+  const cajaAlto = 58;
+  const cajaX = derechaX - cajaAncho;
+  pagina.drawRectangle({ x: cajaX, y: y - 38, width: cajaAncho, height: cajaAlto, borderColor: marino, borderWidth: 2 });
+  centrado(r.titulo, cajaX + cajaAncho / 2, y + 2, 11, negrita, marino);
+  centrado(r.numero, cajaX + cajaAncho / 2, y - 22, ajustado(r.numero, cajaAncho - 16, 18, negrita), negrita, marino);
+  y -= 52;
+  linea(y, 2, marino);
+  y -= 26;
+
+  // Datos del recibo (dos columnas)
   const columna2 = margen + anchoUtil / 2 + 10;
   const anchoCol = anchoUtil / 2 - 20;
-  const dato = (etiqueta: string, valor: string, x: number, yy: number) => {
-    texto(etiqueta.toUpperCase(), x, yy, 8, negrita, gris);
-    texto(valor, x, yy - 16, ajustado(valor, anchoCol, 12), normal);
-  };
-  dato("Cliente", d.cliente, margen, y);
-  dato(d.tipoDoc, d.documento, columna2, y);
-  y -= 46;
-  dato("Préstamo", d.solicitud, margen, y);
-  dato("Cuota", `${d.numeroCuota} de ${d.plazoMeses} · vence ${fechaCorta(d.vencimiento)}`, columna2, y);
-  y -= 44;
+  r.datos.forEach((x, i) => {
+    const cx = i % 2 === 0 ? margen : columna2;
+    texto(x.etiqueta.toUpperCase(), cx, y, 8, negrita, gris);
+    texto(x.valor, cx, y - 14, ajustado(x.valor, anchoCol, 11), normal);
+    if (i % 2 === 1 || i === r.datos.length - 1) y -= 36;
+  });
+  y -= 4;
 
-  // Tabla de importes
-  const fila = (etiqueta: string, valor: string, total = false) => {
-    const tam = total ? 15 : 11;
-    const fuente = total ? negrita : normal;
-    texto(etiqueta, margen, y, tam, fuente);
-    aDerecha(valor, y, tam, fuente);
-    const base = y - (total ? 9 : 8);
-    pagina.drawLine({
-      start: { x: margen, y: base },
-      end: { x: derechaX, y: base },
-      thickness: total ? 2 : 0.7,
-      color: total ? marino : lineaSuave,
-      ...(total ? {} : { dashArray: [3, 3] }),
-    });
-    y -= total ? 32 : 26;
-  };
-  fila("Mora cobrada", soles(d.moraCobrada));
-  fila("Abono a la cuota", soles(d.abonoCuota));
-  const igv = d.igv ?? 0;
-  if (igv > 0) fila(IGV_ETIQUETA, soles(igv));
-  fila("TOTAL PAGADO", soles((Math.round(d.monto * 100) + Math.round(igv * 100)) / 100), true);
-  fila("Medio de pago", `${NOMBRE_MEDIO[d.medio]}${d.referencia ? ` · op. ${d.referencia}` : ""}`);
-  if (d.medio === "efectivo" && d.efectivoRecibido !== null) {
-    fila("Efectivo recibido", soles(d.efectivoRecibido));
-    fila(
-      "Vuelto entregado",
-      soles((Math.round(d.efectivoRecibido * 100) - Math.round(d.monto * 100) - Math.round(igv * 100)) / 100),
-    );
+  // Ítems
+  const colCant = margen + 26;
+  const colDesc = margen + 60;
+  const anchoDesc = derechaX - 90 - colDesc;
+  pagina.drawRectangle({ x: margen, y: y - 6, width: anchoUtil, height: 20, color: marino });
+  centrado("CANT.", colCant, y, 8, negrita, blanco);
+  texto("DESCRIPCIÓN", colDesc, y, 8, negrita, blanco);
+  const imp = "IMPORTE";
+  texto(imp, derechaX - 8 - negrita.widthOfTextAtSize(imp, 8), y, 8, negrita, blanco);
+  y -= 26;
+  for (const it of r.items) {
+    const lineas = envolver(limpiar(it.descripcion), normal, 10, anchoDesc);
+    centrado(String(it.cantidad), colCant, y, 10);
+    lineas.forEach((l, i) => texto(l, colDesc, y - i * 13, 10));
+    const t = limpiar(it.importe);
+    pagina.drawText(t, { x: derechaX - 8 - normal.widthOfTextAtSize(t, 10), y, size: 10, font: normal, color: negro });
+    y -= 13 * lineas.length + 6;
+    linea(y + 4, 0.7, lineaSuave, true);
+    y -= 12;
   }
-  if ((d.exceso ?? 0) > 0 && d.yapeRecibido != null) {
-    fila("Yape recibido", soles(d.yapeRecibido));
-    fila("Exceso a devolver al cliente", `${soles(d.exceso ?? 0)}${d.excesoDevueltoEn ? ` (devuelto${d.excesoDevueltoComo ? ` por ${d.excesoDevueltoComo}` : ""})` : " (pendiente)"}`);
+
+  // Totales a la derecha y monto en letras a la izquierda
+  const anchoTot = 230;
+  const totX = derechaX - anchoTot;
+  const yLetras = y;
+  for (const t of r.totales) {
+    texto(t.etiqueta, totX, y, 10);
+    aDerecha(t.valor, y, 10);
+    linea(y - 7, 0.7, lineaSuave, true, totX);
+    y -= 22;
   }
-  fila(
-    d.cuotaCancelada ? "Estado de la cuota" : "Saldo pendiente de la cuota",
-    d.cuotaCancelada ? "CANCELADA" : soles(d.saldoDespues),
+  texto("IMPORTE TOTAL", totX, y, 13, negrita);
+  aDerecha(r.total, y, 13, negrita);
+  linea(y - 8, 2, marino, false, totX);
+  envolver(limpiar(r.enLetras), negrita, 9, totX - margen - 20).forEach((l, i) =>
+    texto(l, margen, yLetras - i * 12, 9, negrita),
   );
+  y -= 34;
 
-  if (d.mora) {
-    const nota =
-      d.mora.tipo === "detenida"
-        ? `Amortización: mora detenida hasta el ${fechaCorta(d.mora.hasta)}; se reanuda el ${fechaCorta(d.mora.reanuda)} al 1 % diario sobre ${soles(d.mora.saldo)}.`
-        : "La mora sigue corriendo al 1 % diario sobre el saldo de la cuota.";
-    for (const l of envolver(limpiar(nota), normal, 10, anchoUtil)) {
-      texto(l, margen, y, 10);
-      y -= 14;
+  // Detalle del pago: medio, efectivo y vuelto, exceso de Yape, saldo de la cuota y mora
+  for (const fila of filasPago(v)) {
+    if (fila.tipo === "nota") {
+      y -= 4;
+      for (const l of envolver(limpiar(fila.texto), normal, 10, anchoUtil)) {
+        texto(l, margen, y, 10);
+        y -= 14;
+      }
+      continue;
     }
-    y -= 6;
+    texto(fila.etiqueta, margen, y, 10);
+    aDerecha(fila.valor, y, ajustado(fila.valor, anchoUtil / 2, 10));
+    linea(y - 8, 0.7, lineaSuave, true);
+    y -= 24;
   }
 
-  // Pie
-  y -= 10;
-  texto(`Atendido por ${d.cajero}.`, margen, y, 9, normal, gris);
-  texto("Constancia interna de pago; no reemplaza un comprobante electrónico de SUNAT.", margen, y - 13, 9, normal, gris);
+  // Pie: QR con los datos del recibo y nota
+  y -= 12;
+  const matriz = qrMatriz(r.qr);
+  const ladoQr = 84;
+  const modulo = ladoQr / matriz.length;
+  const qrY = y - ladoQr;
+  matriz.forEach((fila, i) =>
+    fila.forEach((oscuro, j) => {
+      if (oscuro) {
+        pagina.drawRectangle({
+          x: margen + j * modulo,
+          y: qrY + ladoQr - (i + 1) * modulo,
+          width: modulo,
+          height: modulo,
+          color: negro,
+        });
+      }
+    }),
+  );
+  const pieX = margen + ladoQr + 16;
+  let pieY = y - 20;
+  texto(`Atendido por ${d.cajero}.`, pieX, pieY, 9, normal, gris);
+  for (const l of envolver(limpiar(NOTA_LEGAL), normal, 9, derechaX - pieX)) {
+    pieY -= 13;
+    texto(l, pieX, pieY, 9, normal, gris);
+  }
 
   return pdf.save();
 }

@@ -406,11 +406,41 @@ td.num, th.num { text-align: right; white-space: nowrap; }
 .comprobante td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .comprobante tr.total td { font-size: 18px; font-weight: 800; border-bottom: 2px solid var(--brand-900); }
 .comprobante .pie { display: flex; justify-content: space-between; gap: 16px; align-items: center; font-size: 12px; color: var(--muted); }
+/* Recibo con formato de boleta */
+.boleta header { align-items: stretch; }
+.boleta .emisor { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.boleta .emisor h1 { color: var(--brand-900); letter-spacing: 0.04em; }
+.boleta .caja-num { border: 2px solid var(--brand-900); border-radius: 8px; padding: 10px 16px; text-align: center; min-width: 190px; display: flex; flex-direction: column; justify-content: center; }
+.boleta .caja-num .tit { font-size: 13px; font-weight: 800; letter-spacing: 0.08em; color: var(--brand-900); }
+.boleta .caja-num .cod { font-size: 20px; margin-top: 4px; }
+.boleta dl.datos-boleta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin: 0 0 16px; font-size: 13px; }
+.boleta dl.datos-boleta dt { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 700; }
+.boleta dl.datos-boleta dd { margin: 2px 0 0; }
+.boleta table.items { margin: 0 0 10px; font-size: 13px; }
+.boleta table.items th { background: var(--brand-900); color: #fff; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding: 7px 8px; text-align: left; }
+.boleta table.items th:first-child, .boleta table.items td:first-child { width: 52px; text-align: center; }
+.boleta table.items th:last-child { text-align: right; }
+.boleta table.items td { padding: 8px; }
+.boleta .totales-boleta { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; margin-bottom: 14px; }
+.boleta .totales-boleta .letras { flex: 1; font-size: 12px; font-weight: 700; padding-top: 8px; }
+.boleta .totales-boleta table { width: 260px; margin: 0; font-size: 13px; }
+.boleta .totales-boleta tr.total td { font-size: 16px; }
+.boleta table.pago { font-size: 13px; }
+.boleta .pie { justify-content: flex-start; }
+.boleta .pie .qr { width: 96px; height: 96px; flex: none; }
+.boleta .pie .qr svg { width: 100%; height: 100%; display: block; }
+@media (max-width: 560px) {
+  .boleta header, .boleta .totales-boleta { flex-direction: column; }
+  .boleta .totales-boleta table { width: 100%; }
+  .boleta dl.datos-boleta { grid-template-columns: 1fr; }
+}
 
 @media print {
   .topbar, .no-print, .acciones { display: none !important; }
   body { background: #fff; }
   main.contenido { padding: 0; max-width: none; }
   .comprobante { border: 0; box-shadow: none; max-width: none; }
+  /* Que la cabecera de ítems y el recuadro del número salgan con su color al imprimir. */
+  .boleta { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 table.tabla-compacta th, table.tabla-compacta td { padding-left: 10px; padding-right: 10px; }

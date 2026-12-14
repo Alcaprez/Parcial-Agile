@@ -2,14 +2,16 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import { cargarComprobante, type ComprobanteCargado } from "@/lib/comprobante";
-import { encabezado, filasComprobante, NOTA_LEGAL } from "@/lib/comprobanteVista";
+import { LogoMark } from "@/components/Logo";
+import { EMISOR, filasPago, NOTA_LEGAL, reciboBoleta } from "@/lib/comprobanteVista";
+import { qrSvg } from "@/lib/qr";
 import { puedeEnviarComprobante } from "@/lib/correoComprobante";
 import { fechaLima } from "@/lib/formato";
 import { usuarioActual } from "@/lib/session";
 import EnviarCorreoBtn from "./EnviarCorreoBtn";
 import ImprimirBtn from "./ImprimirBtn";
 
-export const metadata = { title: "Comprobante de pago — ALGARROBO" };
+export const metadata = { title: "Recibo de pago — ALGARROBO" };
 
 export default async function ComprobantePage({
   params,
@@ -41,26 +43,28 @@ export default async function ComprobantePage({
   if (!c) notFound();
 
   const d = c.datos;
-  const cab = encabezado(d);
+  const r = reciboBoleta(d);
 
   return (
     <>
-      <div className="comprobante" id="comprobante">
+      <div className="comprobante boleta" id="comprobante">
         <header>
-          <div>
-            <h1>ALGARROBO</h1>
-            <div className="ayuda" style={{ color: "var(--muted)" }}>
-              {cab.sucursal}
+          <div className="emisor">
+            <LogoMark size={44} />
+            <div>
+              <h1>{EMISOR.nombre}</h1>
+              <div>{EMISOR.giro}</div>
+              <div>{r.sucursal}</div>
             </div>
           </div>
-          <div style={{ textAlign: "right" }}>
-            <div className="cod">{d.comprobante}</div>
-            <div style={{ fontSize: 13 }}>{cab.fecha}</div>
+          <div className="caja-num">
+            <div className="tit">{r.titulo}</div>
+            <div className="cod">{r.numero}</div>
           </div>
         </header>
 
-        <dl className="detalle">
-          {cab.detalle.map((x) => (
+        <dl className="datos-boleta">
+          {r.datos.map((x) => (
             <div key={x.etiqueta}>
               <dt>{x.etiqueta}</dt>
               <dd>{x.valor}</dd>
@@ -68,9 +72,46 @@ export default async function ComprobantePage({
           ))}
         </dl>
 
-        <table>
+        <table className="items">
+          <thead>
+            <tr>
+              <th>Cant.</th>
+              <th>Descripción</th>
+              <th>Importe</th>
+            </tr>
+          </thead>
           <tbody>
-            {filasComprobante(d).map((fila, i) =>
+            {r.items.map((it, i) => (
+              <tr key={i}>
+                <td>{it.cantidad}</td>
+                <td>{it.descripcion}</td>
+                <td>{it.importe}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <div className="totales-boleta">
+          <div className="letras">{r.enLetras}</div>
+          <table>
+            <tbody>
+              {r.totales.map((t) => (
+                <tr key={t.etiqueta}>
+                  <td>{t.etiqueta}</td>
+                  <td>{t.valor}</td>
+                </tr>
+              ))}
+              <tr className="total">
+                <td>IMPORTE TOTAL</td>
+                <td>{r.total}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <table className="pago">
+          <tbody>
+            {filasPago(d).map((fila, i) =>
               fila.tipo === "nota" ? (
                 <tr key={i}>
                   <td colSpan={2} style={{ textAlign: "left" }}>
@@ -78,7 +119,7 @@ export default async function ComprobantePage({
                   </td>
                 </tr>
               ) : (
-                <tr key={i} className={fila.tipo === "total" ? "total" : undefined}>
+                <tr key={i}>
                   <td>{fila.etiqueta}</td>
                   <td>{fila.valor}</td>
                 </tr>
@@ -88,6 +129,8 @@ export default async function ComprobantePage({
         </table>
 
         <div className="pie">
+          {/* El SVG solo contiene la geometría del QR (números), no texto del usuario. */}
+          <div className="qr" dangerouslySetInnerHTML={{ __html: qrSvg(r.qr) }} />
           <div>
             Atendido por {d.cajero}.<br />
             {NOTA_LEGAL}
