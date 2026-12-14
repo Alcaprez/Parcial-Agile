@@ -9,6 +9,7 @@ import {
 } from "./pagoValidacion";
 import { puedeCobrar, type UsuarioLista } from "./prestamos";
 import { bloquearCaja, cajaCerrada } from "./caja";
+import { planCancelacion } from "./cancelacion";
 
 type Q = <R extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 
@@ -241,4 +242,91 @@ export async function pasarAJudicialTx(
 
   await q("UPDATE solicitudes SET judicial_en = now(), judicial_por = $2 WHERE id = $1", [solicitudId, user.id]);
   return { ok: true };
+}
+export type Cancelacion =
+  | { ok: true; solicitudId: number; pagoIds: number[]; repetido?: boolean }
+  | { ok: false; mensaje: string; errores?: ErroresPago };
+
+/** Un paso de la cancelación falló: se lanza para que withTransaction deshaga los pagos ya insertados. */
+export class CancelacionFallida extends Error {}
+
+/**
+ * Cancela todo el préstamo en efectivo: paga cada cuota pendiente, en orden, por su deuda de hoy
+ * (mora + saldo; las cuotas que aún no vencen, con su interés completo). Usa registrarPagoTx para cada
+ * cuota, así valen las mismas reglas que en un cobro normal; si una falla, se lanza CancelacionFallida
+ * y la transacción no deja ningún pago a medias.
+ * - `totalVistoC`: lo que vio quien cobra. Si la deuda cambió (pasó la medianoche, otro cobro), no se cobra.
+ * - `clave`: cada cuota usa `${clave}-${numero}`; un reenvío devuelve los pagos ya hechos.
+ */
+export async function cancelarPrestamoTx(
+  q: Q,
+  user: UsuarioLista & { id: number },
+  solicitudId: number,
+  totalVistoC: number,
+  clave: string,
+  efectivoRecibidoC: number | null,
+): Promise<Cancelacion> {
+  if (!Number.isInteger(solicitudId) || solicitudId <= 0) return { ok: false, mensaje: "Préstamo no válido." };
+
+  const previos = await q<{ id: number }>(
+    "SELECT id FROM pagos WHERE solicitud_id = $1 AND clave LIKE $2 ORDER BY id",
+    [solicitudId, `${clave}-%`],
+  );
+  if (previos.length > 0) return { ok: true, solicitudId, pagoIds: previos.map((p) => p.id), repetido: true };
+
+  const sol = await q<{ id: number; agencia_id: number; estado: string }>(
+    "SELECT id, agencia_id, estado FROM solicitudes WHERE id = $1 FOR UPDATE",
+    [solicitudId],
+  );
+  if (!sol[0] || sol[0].estado !== "Aprobada") return { ok: false, mensaje: "El préstamo no existe o no está aprobado." };
+  if (!puedeCobrar(user, sol[0].agencia_id)) {
+    return { ok: false, mensaje: "Solo puede registrar pagos de préstamos de su sucursal." };
+  }
+
+  const hoy = (
+    await q<{ hoy: string }>("SELECT to_char((now() AT TIME ZONE 'America/Lima')::date, 'YYYY-MM-DD') AS hoy")
+  )[0].hoy;
+  await cerrarCuotasCubiertas(q, solicitudId, hoy);
+
+  // Deuda de hoy de cada cuota pendiente, con el mismo cálculo que usa registrarPagoTx.
+  const cuotas = await q<{ id: number; numero: number; total: string; vencimiento: string }>(
+    `SELECT id, numero, total, to_char(vencimiento, 'YYYY-MM-DD') AS vencimiento
+       FROM cuotas WHERE solicitud_id = $1 AND estado <> 'Pagada' ORDER BY numero`,
+    [solicitudId],
+  );
+  if (cuotas.length === 0) return { ok: false, mensaje: "Este préstamo ya está pagado." };
+  const conPagos = [];
+  for (const cu of cuotas) {
+    const prev = await q<{ fecha: string; monto: string }>(
+      "SELECT to_char(fecha_pago, 'YYYY-MM-DD') AS fecha, monto FROM pagos WHERE cuota_id = $1 ORDER BY id",
+      [cu.id],
+    );
+    conPagos.push({ ...cu, total: Number(cu.total), pagos: prev.map((p) => ({ fecha: p.fecha, monto: Number(p.monto) })) });
+  }
+  const plan = planCancelacion(conPagos, hoy);
+  const totalC = plan.reduce((a, c) => a + c.deudaC, 0);
+  if (totalC !== totalVistoC) {
+    return {
+      ok: false,
+      mensaje: `La deuda cambió: hoy el total es S/ ${soles2(totalC)}. Recargue la página y confirme de nuevo.`,
+    };
+  }
+  if (efectivoRecibidoC !== null && efectivoRecibidoC < totalC) {
+    const error = "El efectivo recibido no puede ser menor al total a pagar.";
+    return { ok: false, mensaje: error, errores: { montoRecibido: error } };
+  }
+
+  const pagoIds: number[] = [];
+  for (const c of plan) {
+    const r = await registrarPagoTx(
+      q,
+      user,
+      c.id,
+      { monto: soles2(c.deudaC), medio: "efectivo", referencia: "" },
+      `${clave}-${c.numero}`,
+    );
+    if (!r.ok) throw new CancelacionFallida(`Cuota ${c.numero}: ${r.mensaje}`);
+    pagoIds.push(r.pagoId);
+  }
+  return { ok: true, solicitudId, pagoIds };
 }
