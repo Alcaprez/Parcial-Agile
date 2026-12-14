@@ -9,7 +9,8 @@ type UsuarioTx = Parameters<typeof registrarPagoTx>[1];
 /**
  * Flow avisa aquí (POST, application/x-www-form-urlencoded) con un `token`.
  * No se confía en lo que llega: se consulta a Flow el estado real (llamada firmada con nuestra
- * secretKey) y solo si está pagada y el monto coincide se registra el pago con registrarPagoTx.
+ * secretKey) y solo si está pagada y el monto coincide (cuota + IGV) se registra el pago con
+ * registrarPagoTx, por el monto de la cuota sin IGV.
  */
 export async function POST(req: NextRequest) {
   const cuerpo = new URLSearchParams(await req.text());
@@ -39,8 +40,9 @@ export async function POST(req: NextRequest) {
         clave_idempotencia: string;
         estado: string;
         monto: string;
+        igv: string;
       }>(
-        `SELECT id, cuota_id, creado_por, clave_idempotencia, estado, monto
+        `SELECT id, cuota_id, creado_por, clave_idempotencia, estado, monto, igv
            FROM intenciones_pago WHERE id = $1 FOR UPDATE`,
         [intencionId],
       );
@@ -48,9 +50,10 @@ export async function POST(req: NextRequest) {
       if (!it) return { registrado: false as const, motivo: "Intención no encontrada" };
       if (it.estado === "PAGADA") return { registrado: true as const, motivo: "Ya estaba registrada" };
 
-      // El monto de la orden debe ser exactamente el de la intención.
+      // El monto de la orden debe ser exactamente el de la intención más su IGV (18 %).
+      // A la cuota se aplica solo it.monto; el IGV no reduce la deuda.
       const cobradoC = Math.round(Number(estado.amount) * 100);
-      const esperadoC = Math.round(Number(it.monto) * 100);
+      const esperadoC = Math.round(Number(it.monto) * 100) + Math.round(Number(it.igv) * 100);
       if (!Number.isFinite(cobradoC) || cobradoC !== esperadoC) {
         console.error("[webhook flow] monto no coincide", { cobradoC, esperadoC, intencionId });
         return { registrado: false as const, motivo: "El monto cobrado no coincide con la intención" };

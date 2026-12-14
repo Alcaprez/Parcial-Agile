@@ -19,6 +19,7 @@ import { calcularDeuda, type PagoCuota } from "@/lib/mora";
 import { puedeCobrar } from "@/lib/prestamos";
 import { crearOrdenFlow, flowConfigurado } from "@/lib/flow";
 import { proveedorYape } from "@/lib/notipagos";
+import { conIgvCentimos } from "@/lib/igv";
 
 export type PagoResultado = { ok: false; mensaje: string; errores?: ErroresPago } | undefined;
 
@@ -44,9 +45,21 @@ export async function registrarPago(
   // Se valida en el servidor: no basta con que el formulario lo exija.
   const esEfectivo = String(entrada?.medio) === "efectivo";
   const recibido = String(entrada?.montoRecibido ?? "");
+  // Un cobro hecho con Flow lleva IGV: en la cuenta figura la cuota + IGV, pero a la cuota se aplica
+  // solo el monto. El IGV se toma de la intención (servidor), no de lo que mande el formulario.
+  let montoEsperado = String(entrada?.monto ?? "");
+  if (!esEfectivo) {
+    const it = await query<{ igv: string }>(
+      "SELECT igv FROM intenciones_pago WHERE clave_idempotencia = $1",
+      [clave],
+    ).catch(() => []);
+    const igvC = it[0] ? Math.round(Number(it[0].igv) * 100) : 0;
+    const montoC = parseMontoCentimos(montoEsperado);
+    if (igvC > 0 && montoC !== null) montoEsperado = ((montoC + igvC) / 100).toFixed(2);
+  }
   const error = esEfectivo
     ? errorEfectivoRecibido(recibido, String(entrada?.monto ?? ""))
-    : errorMontoRecibido(recibido, String(entrada?.monto ?? ""));
+    : errorMontoRecibido(recibido, montoEsperado);
   if (error) return { ok: false, mensaje: error, errores: { montoRecibido: error } };
   const efectivoRecibido = esEfectivo && recibido.trim() ? parseMontoCentimos(recibido) : null;
 
@@ -185,6 +198,9 @@ export async function crearIntencionPago(datos: {
 
   const clave = crypto.randomUUID();
   const montoDecimal = (datos.montoCentimos / 100).toFixed(2);
+  // Con Flow el cliente paga la cuota más el IGV (18 %); a la cuota se aplica solo montoDecimal.
+  const igvC = usaFlow ? conIgvCentimos(datos.montoCentimos).igv : 0;
+  const igvDecimal = (igvC / 100).toFixed(2);
 
   await query(
     `UPDATE intenciones_pago
@@ -195,8 +211,8 @@ export async function crearIntencionPago(datos: {
 
   const filas = await query<{ id: number }>(
     `INSERT INTO intenciones_pago
-       (cuota_id, solicitud_id, agencia_id, creado_por, medio, monto, clave_idempotencia, expira_en)
-     VALUES ($1, $2, $3, $4, $5, $6::numeric(12,2), $7,
+       (cuota_id, solicitud_id, agencia_id, creado_por, medio, monto, igv, clave_idempotencia, expira_en)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric(12,2), $7::numeric(12,2), $8,
              now() + CASE WHEN $5::text = 'transferencia' THEN interval '30 minutes' ELSE interval '15 minutes' END)
      RETURNING id`,
     [
@@ -206,17 +222,19 @@ export async function crearIntencionPago(datos: {
       usuario.id,
       datos.medio,
       montoDecimal,
+      igvDecimal,
       clave,
     ],
   );
 
   // Yape con Flow: se crea la orden y el cliente paga en el checkout de Flow (QR con monto fijo).
+  // La orden de Flow cobra la cuota + IGV.
   let flowUrl: string | null = null;
   if (usaFlow) {
     try {
       const orden = await crearOrdenFlow({
         intencionId: filas[0].id,
-        monto: Number(montoDecimal),
+        monto: (datos.montoCentimos + igvC) / 100,
         descripcion: `Cuota ${cu.numero} - ${cu.codigo}`,
         email: cu.correo,
       });
@@ -228,9 +246,11 @@ export async function crearIntencionPago(datos: {
         const detalle = err instanceof Error ? err.message : "error desconocido";
         return { ok: false as const, mensaje: `No se pudo generar el cobro con Flow. ${detalle}` };
       }
-      // Respaldo: si Flow falla pero hay QR manual configurado, se sigue con el QR manual.
+      // Respaldo: si Flow falla pero hay QR manual configurado, se sigue con el QR manual (sin IGV).
+      await query("UPDATE intenciones_pago SET igv = 0 WHERE id = $1", [filas[0].id]);
     }
   }
+  const igvAplicado = flowUrl ? igvC : 0;
 
   const qrDataUrl =
     datos.medio === "yape" && !flowUrl && qrBase
@@ -240,7 +260,10 @@ export async function crearIntencionPago(datos: {
   return {
     ok: true as const,
     intencionId: filas[0].id,
+    // montoMostrar es lo que se aplica a la cuota; con Flow el cliente paga además el IGV.
     montoMostrar: montoDecimal,
+    igvMostrar: igvAplicado > 0 ? (igvAplicado / 100).toFixed(2) : null,
+    totalCobrar: ((datos.montoCentimos + igvAplicado) / 100).toFixed(2),
     flowUrl,
     qrDataUrl,
     // Solo se promete confirmación automática si el webhook de NotiPagos tiene su secreto.

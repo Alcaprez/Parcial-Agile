@@ -6,7 +6,10 @@ export type DatosComprobante = {
   pagoId: number;
   solicitudId: number;
   comprobante: string;
+  /** Lo aplicado a la cuota (mora + abono), sin IGV. */
   monto: number;
+  /** IGV (18 %) cobrado aparte con Flow; 0 si no hubo. */
+  igv?: number;
   moraCobrada: number;
   abonoCuota: number;
   medio: "efectivo" | "yape" | "transferencia";
@@ -35,6 +38,7 @@ type Fila = {
   solicitud_id: number;
   comprobante: string;
   monto: string;
+  igv: string;
   mora_aplicada: string;
   cuota_aplicada: string;
   medio: DatosComprobante["medio"];
@@ -62,7 +66,7 @@ type Fila = {
  */
 export async function cargarComprobante(pagoId: number): Promise<DatosComprobante | null> {
   const rows = await query<Fila>(
-    `SELECT p.id, p.solicitud_id, p.comprobante, p.monto, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia,
+    `SELECT p.id, p.solicitud_id, p.comprobante, p.monto, COALESCE(ip.igv, 0) AS igv, p.mora_aplicada, p.cuota_aplicada, p.medio, p.referencia,
             p.efectivo_recibido, to_char(p.fecha_pago, 'YYYY-MM-DD') AS fecha_pago, p.pagado_en,
             cu.id AS cuota_id, cu.numero, cu.total, to_char(cu.vencimiento, 'YYYY-MM-DD') AS vencimiento,
             s.plazo_meses, s.codigo AS sol_codigo, c.correo, ag.nombre AS agencia,
@@ -75,6 +79,7 @@ export async function cargarComprobante(pagoId: number): Promise<DatosComprobant
        JOIN clientes c ON c.id = s.cliente_id
        JOIN agencias ag ON ag.id = p.agencia_id
        JOIN usuarios u ON u.id = p.registrado_por
+       LEFT JOIN intenciones_pago ip ON ip.clave_idempotencia = p.clave
       WHERE p.id = $1`,
     [pagoId],
   );
@@ -102,6 +107,7 @@ export async function cargarComprobante(pagoId: number): Promise<DatosComprobant
     solicitudId: f.solicitud_id,
     comprobante: f.comprobante,
     monto: Number(f.monto),
+    igv: Number(f.igv),
     moraCobrada: Number(f.mora_aplicada),
     abonoCuota: Number(f.cuota_aplicada),
     medio: f.medio,

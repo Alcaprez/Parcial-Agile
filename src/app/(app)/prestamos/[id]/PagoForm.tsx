@@ -13,6 +13,7 @@ import {
   errorMontoRecibido,
   type ErroresPago,
 } from "@/lib/pagoValidacion";
+import { IGV_ETIQUETA } from "@/lib/igv";
 
 const soles = (n: number) =>
   new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" }).format(n);
@@ -20,7 +21,12 @@ const soles = (n: number) =>
 interface IntencionActiva {
   intencionId: number;
   medio: "yape" | "transferencia";
+  /** Monto que se aplica a la cuota (sin IGV). */
   montoMostrar: string;
+  /** IGV (18 %) que se suma al cobro con Flow; null si no aplica. */
+  igvMostrar: string | null;
+  /** Lo que paga el cliente: montoMostrar + IGV. */
+  totalCobrar: string;
   qrDataUrl: string | null;
   flowUrl: string | null;
   /** El pago se marca solo al llegar el aviso de NotiPagos. */
@@ -183,6 +189,8 @@ export default function PagoForm({
         intencionId: res.intencionId,
         medio: medio as "yape" | "transferencia",
         montoMostrar: res.montoMostrar,
+        igvMostrar: res.igvMostrar,
+        totalCobrar: res.totalCobrar,
         qrDataUrl: res.qrDataUrl,
         flowUrl: res.flowUrl,
         confirmacionAutomatica: res.confirmacionAutomatica,
@@ -215,7 +223,8 @@ export default function PagoForm({
       { monto: intencion.montoMostrar, medio: intencion.medio, referencia },
       deudaC,
     );
-    const errorBanco = errorMontoRecibido(montoBanco, intencion.montoMostrar);
+    // En la cuenta figura lo que pagó el cliente (con IGV si fue por Flow).
+    const errorBanco = errorMontoRecibido(montoBanco, intencion.totalCobrar);
     if (errorBanco) errs.montoRecibido = errorBanco;
     setErrores(errs);
     if (Object.keys(errs).length > 0) return;
@@ -436,12 +445,17 @@ export default function PagoForm({
                 <div className="sub" style={{ margin: 0 }}>
                   Monto exacto a pagar (cuota {numero})
                 </div>
-                <strong style={{ fontSize: 22 }}>S/ {intencion.montoMostrar}</strong>
+                <strong style={{ fontSize: 22 }}>S/ {intencion.totalCobrar}</strong>
+                {intencion.igvMostrar && (
+                  <div className="ayuda" style={{ margin: 0 }}>
+                    Cuota S/ {intencion.montoMostrar} + {IGV_ETIQUETA} S/ {intencion.igvMostrar}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
                 className="btn sec"
-                onClick={() => copiarTexto(intencion.montoMostrar, "monto")}
+                onClick={() => copiarTexto(intencion.totalCobrar, "monto")}
               >
                 {copiado === "monto" ? "Copiado" : "Copiar monto"}
               </button>
@@ -479,7 +493,8 @@ export default function PagoForm({
                   Abrir QR de pago (monto fijo)
                 </a>
                 <p className="ayuda" style={{ marginTop: 6 }}>
-                  Se abre el QR de Yape con <strong>S/ {intencion.montoMostrar}</strong> ya cargado. El cliente solo
+                  Se abre el QR de Yape con <strong>S/ {intencion.totalCobrar}</strong>
+                  {intencion.igvMostrar ? " (IGV incluido)" : ""} ya cargado. El cliente solo
                   escanea y confirma.
                 </p>
               </div>
