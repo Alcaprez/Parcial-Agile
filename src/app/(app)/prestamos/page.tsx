@@ -132,9 +132,12 @@ export default async function PrestamosPage({
         <Link href={hrefColor("verde")} className={`chip verde${consulta.color === "verde" ? " activo" : ""}`}>
           <i /> Vence esta semana, hasta el domingo{res ? ` (${res.conteo.verde})` : ""}
         </Link>
-        <Link href={hrefColor("negro")} className={`chip negro${consulta.color === "negro" ? " activo" : ""}`}>
-          <i /> Pagada{res ? ` (${res.conteo.negro})` : ""}
-        </Link>
+        {/* En "Vigentes y morosos" no hay cuotas pagadas: no se muestra ese contador. */}
+        {consulta.estado !== "inicial" && (
+          <Link href={hrefColor("negro")} className={`chip negro${consulta.color === "negro" ? " activo" : ""}`}>
+            <i /> Pagada{res ? ` (${res.conteo.negro})` : ""}
+          </Link>
+        )}
       </div>
 
       {res === null ? (

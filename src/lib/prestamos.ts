@@ -157,18 +157,16 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
 
   switch (c.estado) {
     case "inicial":
-      // No judiciales. Entran los que siguen debiendo algo y tocan ahora: moroso, con cuota que
-      // vence este mes o esta semana (aunque sea del mes siguiente), o que ya pagó una cuota este
-      // mes (en negro hasta fin de mes). También los cancelados este mes: se quedan en negro hasta
-      // fin de mes y luego solo se ven en "Pagados" o buscándolos.
+      // Vigentes y morosos: solo lo que se debe cobrar. No judiciales, con alguna cuota pendiente
+      // que esté vencida (moroso) o venza este mes o esta semana (aunque sea del mes siguiente).
+      // Aquí NUNCA sale una cuota pagada: ni la cuota del mes ya pagada ni los préstamos
+      // cancelados (esos se ven en "Pagados", "Todos" o buscándolos).
       where.push("s.judicial_en IS NULL");
       where.push(`(
-        (NOT pr.pagado AND (
+        NOT pr.pagado AND pe.id IS NOT NULL AND (
           pe.vencimiento::date < (date_trunc('month', h.hoy) + interval '1 month')::date
           OR pe.vencimiento::date <= date_trunc('week', h.hoy)::date + 6
-          OR pm.id IS NOT NULL
-        ))
-        OR (pr.pagado AND pu.pagada_en::date >= date_trunc('month', h.hoy)::date)
+        )
       )`);
       break;
     case "pagados":
@@ -250,17 +248,21 @@ export async function listarPrestamos(c: Consulta, user: UsuarioLista): Promise<
   for (const r of visibles) for (const q of [r.pe, r.pm, r.pu]) if (q) ids.add(q.id);
   const pagos = await pagosPorCuota([...ids]);
 
+  // En "Vigentes y morosos" solo se muestran cuotas por cobrar: siempre la pendiente más antigua.
+  const soloPendientes = c.estado === "inicial";
   const conteo = { rojo: 0, amarillo: 0, verde: 0, negro: 0 };
   const todas: FilaPrestamo[] = visibles.flatMap((r) => {
-    let color = colorPrestamo(r.pe?.vencimiento ?? null, r.pm !== null, hoy);
+    let color = colorPrestamo(r.pe?.vencimiento ?? null, soloPendientes ? false : r.pm !== null, hoy);
     // Cuota que se muestra: la que da el color. En negro es la cuota pagada (la del mes, o la
     // última si el préstamo está cancelado); en los demás casos, la pendiente más antigua.
-    const mostrada = color === "negro" ? (r.pm ?? r.pu ?? r.pe) : r.pe;
+    const mostrada = soloPendientes ? r.pe : color === "negro" ? (r.pm ?? r.pu ?? r.pe) : r.pe;
     // Un préstamo sin cuotas (dato incompleto) no tiene qué mostrar.
     if (!mostrada) return [];
     const cuota: CuotaJson = mostrada;
     const deuda = calcularDeuda(cuota.vencimiento, Number(cuota.total), pagos.get(cuota.id) ?? [], hoy);
     const esPagada = cuota.id !== r.pe?.id || deuda.pagada;
+    // Una cuota ya cubierta por sus abonos (aún sin marcar como pagada) tampoco sale aquí.
+    if (soloPendientes && esPagada) return [];
     if (esPagada) color = "negro";
     const mostrandoPagada = r.pe !== null && cuota.id !== r.pe.id;
     if (color !== "ninguno") conteo[color]++;
