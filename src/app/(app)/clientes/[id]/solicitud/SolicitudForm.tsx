@@ -210,13 +210,13 @@ export default function SolicitudForm({
           </div>
         </div>
         <p className="ayuda" style={{ marginBottom: 0 }}>
-          Una vez creada, la solicitud no podrá ser modificada por el agente.
+          El préstamo sale aprobado al crearlo (no pasa por el administrador) y ya no se puede modificar.
         </p>
       </div>
 
       {cronograma && (
         <div className="panel">
-          <h2>Simulación del cronograma (referencial)</h2>
+          <h2>Cronograma del préstamo</h2>
           <dl className="detalle">
             <div>
               <dt>Cuota mensual aprox.</dt>
@@ -240,14 +240,14 @@ export default function SolicitudForm({
             </div>
           </details>
           <p className="ayuda" style={{ marginBottom: 0 }}>
-            Las cuotas vencen mes a mes desde la fecha de registro, también al aprobarse la solicitud.
+            Las cuotas vencen mes a mes desde la fecha de registro.
           </p>
         </div>
       )}
 
       <div className="acciones">
         <button className="btn" type="submit" disabled={pending}>
-          {pending ? "Creando…" : "Crear solicitud"}
+          {pending ? "Creando…" : "Crear préstamo"}
         </button>
       </div>
     </form>

@@ -17,7 +17,7 @@ export default async function PrestamoDetalleHtml({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ pagar?: string; judicial?: string }>;
+  searchParams: Promise<{ pagar?: string; nuevo?: string }>;
 }) {
   const user = await usuarioActual();
   if (!user) redirect("/login");
@@ -75,6 +75,11 @@ export default async function PrestamoDetalleHtml({
         {!cobra && !esJudicial && " · solo lectura (no es de su sucursal o su rol no cobra)"}
       </p>
 
+      {sp.nuevo === "1" && (
+        <div className="aviso ok" role="status">
+          Préstamo {p.codigo} creado y aprobado. Sus cuotas ya están en el cronograma.
+        </div>
+      )}
       {esJudicial && p.judicialEn && (
         <div className="aviso warn" role="status">
           Préstamo en vía judicial desde el{" "}

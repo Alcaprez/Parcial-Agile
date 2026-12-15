@@ -7,7 +7,7 @@ import { usuarioActual } from "@/lib/session";
 import ReintentarBtn from "@/components/ReintentarBtn";
 import SolicitudForm from "./SolicitudForm";
 
-export const metadata = { title: "Crear solicitud — ALGARROBO" };
+export const metadata = { title: "Crear préstamo — ALGARROBO" };
 
 type Cli = {
   id: number;
@@ -57,7 +57,7 @@ export default async function NuevaSolicitud({ params }: { params: Promise<{ id:
   return (
     <>
       <h1>
-        Crear solicitud de préstamo <span className="badge">{c.codigo}</span>
+        Crear préstamo <span className="badge">{c.codigo}</span>
       </h1>
       <p className="sub">
         {c.nombre} · {c.tipo === "persona" ? "DNI" : "RUC"} {c.documento}

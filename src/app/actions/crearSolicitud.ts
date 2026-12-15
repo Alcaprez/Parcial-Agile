@@ -5,6 +5,7 @@ import { withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
 import { ESTADO_CLIENTE_SQL } from "@/lib/clientes";
 import { aplicarJudicialAutomatico } from "@/lib/judicial";
+import { insertarCronogramaTx } from "@/lib/aprobacion";
 import {
   LIMITE_CLIENTE,
   TASA_MENSUAL,
@@ -23,7 +24,7 @@ export type SolicitudResultado =
   | undefined;
 
 type Salida =
-  | { tipo: "ok"; codigo: string }
+  | { tipo: "ok"; id: number; codigo: string }
   | { tipo: "limite"; disponible: number }
   | { tipo: "noexiste" }
   | { tipo: "estado"; estado: string };
@@ -79,31 +80,34 @@ export async function crearSolicitud(
         return { tipo: "limite", disponible: Math.max(0, Number(lim[0].disponible)) };
       }
 
-const ins = await q<{ codigo: string }>(
-  `INSERT INTO solicitudes
-     (cliente_id, agencia_id, monto, plazo_meses, tasa_mensual, finalidad, observaciones,
-      telefono, correo, creado_por, fecha_registro)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date)
-   RETURNING codigo`,
-  [
-    clienteId,
-    user.agenciaId,
-    monto,
-    plazo,
-    TASA_MENSUAL,
-    datos.finalidad,
-    datos.observaciones || null,
-    c[0].telefono,
-    c[0].correo,
-    user.id,
-    fechaRegistro,
-  ],
-);
-      return { tipo: "ok", codigo: ins[0].codigo };
+      // El préstamo sale aprobado de frente (sin pasar por el administrador): queda decidido por quien
+      // lo crea y se generan sus cuotas desde la fecha de registro, todo en la misma transacción.
+      const ins = await q<{ id: number; codigo: string }>(
+        `INSERT INTO solicitudes
+           (cliente_id, agencia_id, monto, plazo_meses, tasa_mensual, finalidad, observaciones,
+            telefono, correo, creado_por, fecha_registro, estado, decidido_por, decidido_en)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,'Aprobada',$10,now())
+         RETURNING id, codigo`,
+        [
+          clienteId,
+          user.agenciaId,
+          monto,
+          plazo,
+          TASA_MENSUAL,
+          datos.finalidad,
+          datos.observaciones || null,
+          c[0].telefono,
+          c[0].correo,
+          user.id,
+          fechaRegistro,
+        ],
+      );
+      await insertarCronogramaTx(q, ins[0].id, monto, plazo, TASA_MENSUAL, fechaRegistro);
+      return { tipo: "ok", id: ins[0].id, codigo: ins[0].codigo };
     });
   } catch (err) {
     console.error("crearSolicitud:", err);
-    return { ok: false, mensaje: "No se pudo crear la solicitud por un error del sistema. Intente de nuevo." };
+    return { ok: false, mensaje: "No se pudo crear el préstamo por un error del sistema. Intente de nuevo." };
   }
 
   if (salida.tipo === "noexiste") return { ok: false, mensaje: "El cliente ya no existe." };
@@ -121,5 +125,5 @@ const ins = await q<{ codigo: string }>(
       },
     };
   }
-  redirect(`/clientes/${clienteId}?solicitud=${salida.codigo}`);
+  redirect(`/prestamos/${salida.id}?nuevo=1`);
 }

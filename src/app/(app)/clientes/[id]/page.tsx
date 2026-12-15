@@ -173,7 +173,7 @@ export default async function ClienteDetalle({
       <div className="acciones">
         {puedeCrearSolicitud && (
           <Link className="btn" href={`/clientes/${c.id}/solicitud`}>
-            Crear solicitud
+            Crear préstamo
           </Link>
         )}
         <Link className="btn sec" href={`/prestamos?q=${encodeURIComponent(c.dni ?? c.ruc ?? c.codigo)}`}>

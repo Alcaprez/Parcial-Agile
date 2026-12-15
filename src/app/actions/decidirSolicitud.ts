@@ -5,7 +5,7 @@ import { withTransaction } from "@/lib/db";
 import { usuarioActual } from "@/lib/session";
 import { LIMITE_CLIENTE, TASA_MENSUAL } from "@/lib/reglas";
 import { soles } from "@/lib/formato";
-import { generarCronograma } from "@/lib/cronograma";
+import { insertarCronogramaTx } from "@/lib/aprobacion";
 
 export type DecisionResultado =
   | { ok: false; mensaje: string; motivo?: string }
@@ -116,21 +116,7 @@ export async function decidirSolicitud(
         const tasa = s[0].tasa_mensual !== null ? Number(s[0].tasa_mensual) : TASA_MENSUAL;
         // Las cuotas parten de la fecha de registro (libre); solicitudes antiguas sin ella, de hoy.
         const base = s[0].fecha_registro ?? h[0].hoy;
-        const cro = generarCronograma(Number(s[0].monto), s[0].plazo_meses, tasa, base);
-        await q(
-          `INSERT INTO cuotas (solicitud_id, numero, vencimiento, capital, interes, total)
-           SELECT $1, x.n, x.v, x.c, x.i, x.tot
-             FROM unnest($2::int[], $3::date[], $4::numeric[], $5::numeric[], $6::numeric[])
-                  AS x(n, v, c, i, tot)`,
-          [
-            solicitudId,
-            cro.map((c) => c.numero),
-            cro.map((c) => c.vencimiento),
-            cro.map((c) => c.capital),
-            cro.map((c) => c.interes),
-            cro.map((c) => c.total),
-          ],
-        );
+        await insertarCronogramaTx(q, solicitudId, Number(s[0].monto), s[0].plazo_meses, tasa, base);
       }
 
       return { tipo: "ok", codigo: s[0].codigo };
